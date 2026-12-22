@@ -1,0 +1,7 @@
+# mete-fluent — messages in many languages for any Mete program: Project
+# Fluent's `.ftl` files read and formatted, and a language's plurals,
+# numbers and dates (a subset of CLDR's). Uses only std.
+
+[package]
+name = "fluent"
+version = "0.1.0"

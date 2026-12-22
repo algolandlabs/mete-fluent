@@ -1,0 +1,950 @@
+// fluent.mete — Project Fluent's messages: a `.ftl` file read
+// into messages and terms, and a message formatted with its arguments in
+// a language.
+//
+//     # A comment.
+//     -brand = Quill
+//     hello = Hello, { $name }!
+//     emails = { $count ->
+//         [one] One e-mail
+//        *[other] { $count } e-mails
+//     }
+//     save = Save
+//         .title = Save the file ({ -brand })
+//
+// What it reads: messages, terms (`-brand`) and their attributes
+// (`.title`), comments, multiline patterns (their common indent taken
+// away), placeables of a string or a number literal, a variable, a
+// message or a term (`{ -brand(case: "genitive") }`), a nested
+// placeable, NUMBER() and DATETIME(), and select expressions matched by
+// a string, a number or the number's plural category (CLDR's, by
+// `intl`). What is wrong is reported with its line and skipped (the
+// entry is junk); what cannot be formatted is written as Fluent writes
+// it (`{$name}`) and reported. Placeables are not wrapped in Unicode
+// isolation marks.
+
+const intl := @import("intl.mete")
+const std := @import("std")
+const time := std.time
+
+/// An expression of a pattern, or a pattern's text.
+pub enum Expr {
+	Text(s: str)
+	Str(s: str)
+	Num(n: f64, text: str)
+	Var(name: str)
+	Msg(id: str, attr: str)
+	Term(id: str, attr: str, named: [..]Named)
+	Call(name: str, args: [..]Expr, named: [..]Named)
+	Select(on: [..]Expr, variants: [..]Variant, default: i64)
+}
+
+/// A named argument of a call or a term: `minimumFractionDigits: 2`.
+pub struct Named {
+	pub name: str
+	pub value: [..]Expr
+}
+
+/// A variant of a select expression: `[one] …`.
+pub struct Variant {
+	pub key: str
+	/// Whether its key is a number.
+	pub number: bool
+	pub value: [..]Expr
+}
+
+/// An attribute of a message or a term: `.title = …`.
+pub struct Attr {
+	pub name: str
+	pub value: [..]Expr
+}
+
+/// A message or a term (its id with its `-`).
+pub struct Entry {
+	pub id: str
+	/// Its value; empty and `has_value` false for a message of attributes
+	/// alone.
+	pub value: [..]Expr = [..][]
+	pub has_value: bool = false
+	pub attrs: [..]Attr = [..][]
+}
+
+/// A `.ftl` file read: its entries, what was wrong in it ("line N: …").
+pub struct Resource {
+	pub entries: [..]Entry = [..][]
+	pub errors: [..]str = [..][]
+}
+
+/// What a message is given: a string, a number, a date and time.
+pub enum Arg {
+	Str(s: str)
+	Num(n: f64)
+	Date(t: time.DateTime)
+}
+
+// A value while a pattern is formatted: a number keeps how it is to be
+// written; None is what could not be found, written as `text`.
+enum Value {
+	Str(s: str)
+	Num(n: f64, min: i64, max: i64, grouping: bool)
+	Date(t: time.DateTime, date: intl.Style, clock: intl.Style)
+	None(text: str)
+}
+
+// How deep messages may refer to each other (a cycle stops there).
+const DEPTH := 64
+
+/// Messages and terms in one language: those of the resources added.
+pub struct Bundle {
+	pub locale: intl.Locale
+	entries: [..]Entry = [..][]
+	// Their places by id ("-brand" for a term).
+	at: map[str]i64 = {}
+
+	/// An empty bundle for language `tag`.
+	pub fn new(tag: str) -> Bundle {
+		Bundle{locale: intl.locale(tag)}
+	}
+
+	/// `r`'s entries added; one already there is kept (its id named in
+	/// what is returned) unless `over`.
+	pub fn add(mut self, r: Resource, over: bool = false) -> [..]str {
+		let mut wrong: [..]str
+		for e in r.entries {
+			if let i := self.at.get(e.id) {
+				if over {
+					self.entries[i] = e.clone()
+				} else {
+					wrong.append("{e.id} is there already")
+				}
+				continue
+			}
+			self.at[e.id] = len(self.entries)
+			self.entries.append(e.clone())
+		}
+		wrong
+	}
+
+	/// The ids of its messages and terms, in the order they were added.
+	pub fn ids(self) -> [..]str {
+		let mut out: [..]str
+		for e in self.entries {
+			out.append(e.id)
+		}
+		out
+	}
+
+	/// Whether it has message `id` (with a value, or attribute `attr`).
+	pub fn has(self, id: str, attr: str = "") -> bool {
+		let i := self.at.get(id) else { return false }
+		if attr == "" {
+			return self.entries[i].has_value
+		}
+		for a in self.entries[i].attrs {
+			if a.name == attr {
+				return true
+			}
+		}
+		false
+	}
+
+	/// Message `id` (its attribute `attr`) formatted with `args`; what
+	/// went wrong added to `errors`. A message missing is its id.
+	pub fn format(self, id: str, args: map[str]Arg, errors: mut [..]str, attr: str = "") -> str {
+		let mut out := ""
+		let v := self.message(id, attr, args, errors, 0)
+		self.write(v, out)
+		out
+	}
+
+	// Message (or term) `id`'s value or attribute `attr`.
+	fn message(self, id: str, attr: str, args: map[str]Arg, errors: mut [..]str, depth: i64) -> Value {
+		let shown := if attr == "" { id } else { "{id}.{attr}" }
+		let i := self.at.get(id) else {
+			errors.append("no message {shown}")
+			return Value.None("\{{shown}\}")
+		}
+		let e := self.entries[i].clone()
+		if attr == "" {
+			if not e.has_value {
+				errors.append("{id} has no value")
+				return Value.None("\{{shown}\}")
+			}
+			return self.pattern(e.value, args, errors, depth)
+		}
+		for a in e.attrs {
+			if a.name == attr {
+				return self.pattern(a.value, args, errors, depth)
+			}
+		}
+		errors.append("no attribute {shown}")
+		Value.None("\{{shown}\}")
+	}
+
+	// A pattern formatted: one element alone keeps its value (a number to
+	// select by); more are joined into a string.
+	fn pattern(self, p: [..]Expr, args: map[str]Arg, errors: mut [..]str, depth: i64) -> Value {
+		if depth > DEPTH {
+			errors.append("messages refer to each other in a cycle")
+			return Value.None("???")
+		}
+		if len(p) == 1 {
+			return self.expr(p[0], args, errors, depth + 1)
+		}
+		let mut out := ""
+		for e in p {
+			let v := self.expr(e, args, errors, depth + 1)
+			self.write(v, out)
+		}
+		Value.Str(out)
+	}
+
+	// `v` written onto `out` in the bundle's language.
+	fn write(self, v: Value, out: mut str) {
+		let s := match v {
+			Str(s) => s
+			Num(n, min, max, grouping) => self.locale.number(n, min: min, max: max, grouping: grouping)
+			Date(t, date, clock) => self.locale.date_time(t, date: date, clock: clock)
+			None(text) => text
+		}
+		out = "{out}{s}"
+	}
+
+	// Expression `e`'s value.
+	fn expr(self, e: Expr, args: map[str]Arg, errors: mut [..]str, depth: i64) -> Value {
+		match e {
+			Text(s) => Value.Str(s)
+			Str(s) => Value.Str(s)
+			Num(n, text) => {
+				let dot := text.find(".") else -1
+				let min := if dot < 0 { 0 } else { len(text) - dot - 1 }
+				Value.Num(n, min, if min > 3 { min } else { 3 }, true)
+			}
+			Var(name) => {
+				let a := args.get(name) else {
+					errors.append("no variable ${name}")
+					return Value.None("\{${name}\}")
+				}
+				match a {
+					Str(s) => Value.Str(s)
+					Num(n) => Value.Num(n, 0, 3, true)
+					Date(t) => Value.Date(t, intl.Style.Medium, intl.Style.None)
+				}
+			}
+			Msg(id, attr) => self.message(id, attr, args, errors, depth)
+			Term(id, attr, named) => {
+				// A term sees only what it is given.
+				let mut given: map[str]Arg = {}
+				for n in named {
+					match self.pattern(n.value, args, errors, depth) {
+						Str(s) => given[n.name] = Arg.Str(s)
+						Num(x, _, _, _) => given[n.name] = Arg.Num(x)
+						_ => {}
+					}
+				}
+				self.message(id, attr, given, errors, depth)
+			}
+			Call(name, call_args, named) => self.call(name, call_args, named, args, errors, depth)
+			Select(on, variants, default) => {
+				let v := self.expr(on[0], args, errors, depth)
+				let mut pick := default
+				for i in 0..len(variants) {
+					if self.matches(v, variants[i]) {
+						pick = i
+						break
+					}
+				}
+				self.pattern(variants[pick].value, args, errors, depth)
+			}
+		}
+	}
+
+	// Whether value `v` selects variant `w`: the same string, the same
+	// number, or the number's plural category.
+	fn matches(self, v: Value, w: Variant) -> bool {
+		match v {
+			Str(s) => not w.number and s == w.key
+			Num(n, _, _, _) => {
+				if w.number {
+					let k := w.key.parse_float() else { return false }
+					return k == n
+				}
+				self.locale.plural(n).name() == w.key
+			}
+			_ => false
+		}
+	}
+
+	// A function's value: NUMBER(x, minimumFractionDigits:,
+	// maximumFractionDigits:, useGrouping:), DATETIME(t, dateStyle:,
+	// timeStyle:).
+	fn call(self, name: str, call_args: [..]Expr, named: [..]Named, args: map[str]Arg, errors: mut [..]str, depth: i64) -> Value {
+		if len(call_args) != 1 {
+			errors.append("{name}() takes one argument")
+			return Value.None("\{{name}()\}")
+		}
+		let v := self.expr(call_args[0], args, errors, depth)
+		let mut opts: map[str]str = {}
+		for n in named {
+			let mut s := ""
+			self.write(self.pattern(n.value, args, errors, depth), s)
+			opts[n.name] = s
+		}
+		match name {
+			"NUMBER" => {
+				let x := match v {
+					Num(x, _, _, _) => x
+					Str(s) => s.parse_float() else {
+						errors.append("NUMBER() of \"{s}\"")
+						return Value.None("\{NUMBER()\}")
+					}
+					_ => {
+						errors.append("NUMBER() of something not a number")
+						return Value.None("\{NUMBER()\}")
+					}
+				}
+				let min := (opts.get("minimumFractionDigits") else "0").parse_int() else 0
+				let max := (opts.get("maximumFractionDigits") else "3").parse_int() else 3
+				Value.Num(x, min, if max < min { min } else { max }, (opts.get("useGrouping") else "true") != "false")
+			}
+			"DATETIME" => {
+				let t := match v {
+					Date(t, _, _) => t
+					_ => {
+						errors.append("DATETIME() of something not a date")
+						return Value.None("\{DATETIME()\}")
+					}
+				}
+				let date := style_of(opts.get("dateStyle") else "")
+				let clock := style_of(opts.get("timeStyle") else "")
+				// Neither named: the date alone.
+				let neither := date == intl.Style.None and clock == intl.Style.None
+				Value.Date(t, if neither { intl.Style.Medium } else { date }, clock)
+			}
+			_ => {
+				errors.append("no function {name}()")
+				Value.None("\{{name}()\}")
+			}
+		}
+	}
+}
+
+// A style named as Intl names it ("full", "long", "medium", "short");
+// None for any other.
+fn style_of(s: str) -> intl.Style {
+	match s {
+		"full" => intl.Style.Full
+		"long" => intl.Style.Long
+		"medium" => intl.Style.Medium
+		"short" => intl.Style.Short
+		_ => intl.Style.None
+	}
+}
+
+/// `text` read as Fluent: its entries, and what is wrong in it (each
+/// wrong entry skipped to the next that begins a line).
+pub fn parse(text: str) -> Resource {
+	let mut p := Parser{src: text, b: text.bytes().clone()}
+	let mut r := Resource{}
+	while p.i < len(p.b) {
+		let c := p.b[p.i]
+		if c == NL or c == CR {
+			p.i += 1
+			continue
+		}
+		if c == HASH or ((c == SP or c == TAB) and p.blank_line()) {
+			p.skip_line()
+			continue
+		}
+		let start := p.i
+		let e := p.entry() else |w| {
+			let why := match w {
+				At(t) => t
+			}
+			r.errors.append("line {p.line_of(start)}: {why}")
+			p.i = start
+			p.skip_line()
+			p.skip_junk()
+			continue
+		}
+		r.entries.append(e)
+	}
+	r
+}
+
+const NL: u8 = 10
+const CR: u8 = 13
+const SP: u8 = 32
+const TAB: u8 = 9
+const HASH: u8 = 35
+const EQ: u8 = 61
+const DOT: u8 = 46
+const DASH: u8 = 45
+const OPEN: u8 = 123
+const CLOSE: u8 = 125
+const LSQ: u8 = 91
+const RSQ: u8 = 93
+const STAR: u8 = 42
+const QUOTE: u8 = 34
+const BACKSLASH: u8 = 92
+const DOLLAR: u8 = 36
+const LPAREN: u8 = 40
+const RPAREN: u8 = 41
+const COMMA: u8 = 44
+const COLON: u8 = 58
+const GT: u8 = 62
+
+// What is wrong where a text is read.
+error Wrong {
+	At(why: str)
+}
+
+// A piece of a pattern as it is read: text, a continuation line's
+// indent, a line break, a placeable.
+enum Piece {
+	Text(s: str)
+	Indent(n: i64)
+	Break
+	Place(e: Expr)
+}
+
+// Where the reading of a `.ftl` text is.
+struct Parser {
+	src: str
+	b: [..]u8
+	i: i64 = 0
+
+	// The line (from 1) of offset `at`.
+	fn line_of(self, at: i64) -> i64 {
+		let mut n := 1
+		for k in 0..at {
+			if self.b[k] == NL {
+				n += 1
+			}
+		}
+		n
+	}
+
+	// The byte at `i + k`, 0 past the end.
+	fn peek(self, k: i64 = 0) -> u8 {
+		if self.i + k < len(self.b) { self.b[self.i + k] } else { 0 }
+	}
+
+	// Whether the line from here holds only spaces.
+	fn blank_line(self) -> bool {
+		let mut k := self.i
+		while k < len(self.b) and (self.b[k] == SP or self.b[k] == TAB or self.b[k] == CR) {
+			k += 1
+		}
+		k >= len(self.b) or self.b[k] == NL
+	}
+
+	// Past the end of this line.
+	fn skip_line(mut self) {
+		while self.i < len(self.b) and self.b[self.i] != NL {
+			self.i += 1
+		}
+		if self.i < len(self.b) {
+			self.i += 1
+		}
+	}
+
+	// Past the lines of a wrong entry: to the next that begins with an
+	// id, a term or a comment.
+	fn skip_junk(mut self) {
+		while self.i < len(self.b) {
+			let c := self.b[self.i]
+			if is_alpha(c) or c == DASH or c == HASH {
+				return
+			}
+			self.skip_line()
+		}
+	}
+
+	// Past spaces on this line.
+	fn inline_blank(mut self) {
+		while self.peek() == SP or self.peek() == TAB {
+			self.i += 1
+		}
+	}
+
+	// Past spaces and line breaks.
+	fn blank(mut self) {
+		while self.peek() == SP or self.peek() == TAB or self.peek() == NL or self.peek() == CR {
+			self.i += 1
+		}
+	}
+
+	// An identifier: a letter, then letters, digits, `_` and `-`.
+	fn ident(mut self) -> Wrong!str {
+		if not is_alpha(self.peek()) {
+			return Wrong.At("expected a name")
+		}
+		let start := self.i
+		while is_alpha(self.peek()) or is_digit(self.peek()) or self.peek() == 95 or self.peek() == DASH {
+			self.i += 1
+		}
+		self.src[start..self.i]
+	}
+
+	// A message or a term, its attributes after it.
+	fn entry(mut self) -> Wrong!Entry {
+		let term := self.peek() == DASH
+		if term {
+			self.i += 1
+		}
+		let name := try self.ident()
+		let id := if term { "-{name}" } else { name }
+		self.inline_blank()
+		if self.peek() != EQ {
+			return Wrong.At("expected = after {id}")
+		}
+		self.i += 1
+		let mut e := Entry{id: id}
+		let value := try self.pattern()
+		e.has_value = len(value) > 0
+		e.value = value
+		// Its attributes: lines that begin, after their indent, with `.`.
+		while true {
+			let back := self.i
+			self.blank()
+			if self.i == back or self.peek() != DOT or not self.indented_here() {
+				self.i = back
+				break
+			}
+			self.i += 1
+			let a := try self.ident()
+			self.inline_blank()
+			if self.peek() != EQ {
+				return Wrong.At("expected = after .{a}")
+			}
+			self.i += 1
+			let v := try self.pattern()
+			if len(v) == 0 {
+				return Wrong.At("the attribute .{a} has no value")
+			}
+			e.attrs.append(Attr{name: a, value: v})
+		}
+		if term and not e.has_value {
+			return Wrong.At("the term {id} has no value")
+		}
+		if not e.has_value and len(e.attrs) == 0 {
+			return Wrong.At("{id} has no value")
+		}
+		// Past the end of its last line.
+		if self.peek() == CLOSE {
+			return Wrong.At("an unmatched \}")
+		}
+		e
+	}
+
+	// Whether what is here was indented on its line.
+	fn indented_here(self) -> bool {
+		self.i > 0 and (self.b[self.i - 1] == SP or self.b[self.i - 1] == TAB)
+	}
+
+	// A pattern from here: its first line's rest, then lines indented
+	// past their first character not `[`, `*`, `.` or `}`; their common
+	// indent taken away, the spaces at its ends too.
+	fn pattern(mut self) -> Wrong![..]Expr {
+		self.inline_blank()
+		let mut pieces: [..]Piece
+		while self.i < len(self.b) {
+			let c := self.peek()
+			if c == OPEN {
+				self.i += 1
+				let e := try self.placeable()
+				pieces.append(Piece.Place(e))
+				continue
+			}
+			if c == CLOSE {
+				break
+			}
+			if c == NL or c == CR {
+				// The next line goes on the pattern if it is indented and
+				// does not begin a variant, an attribute or a `}`; blank
+				// lines between stay.
+				let back := self.i
+				let mut breaks := 0
+				let mut indent := 0
+				while true {
+					if self.peek() == CR {
+						self.i += 1
+					}
+					if self.peek() != NL {
+						break
+					}
+					self.i += 1
+					breaks += 1
+					indent = 0
+					while self.peek() == SP {
+						self.i += 1
+						indent += 1
+					}
+				}
+				let first := self.peek()
+				let goes_on := indent > 0 and self.i < len(self.b) and first != LSQ and first != STAR and first != DOT and first != CLOSE
+				if not goes_on {
+					self.i = back
+					break
+				}
+				for _ in 0..breaks {
+					pieces.append(Piece.Break)
+				}
+				pieces.append(Piece.Indent(indent))
+				continue
+			}
+			let start := self.i
+			while self.i < len(self.b) and self.peek() != OPEN and self.peek() != CLOSE and self.peek() != NL and self.peek() != CR {
+				self.i += 1
+			}
+			pieces.append(Piece.Text(self.src[start..self.i]))
+		}
+		// Past the line break that ended it (not into the next line).
+		if self.peek() == CR {
+			self.i += 1
+		}
+		if self.peek() == NL {
+			self.i += 1
+		}
+		join(pieces)
+	}
+
+	// A placeable after its `{`: an expression, a select's variants, `}`.
+	fn placeable(mut self) -> Wrong!Expr {
+		self.blank()
+		let e := try self.inline()
+		self.blank()
+		if self.peek() == DASH and self.peek(k: 1) == GT {
+			self.i += 2
+			let s := try self.variants(e)
+			self.blank()
+			if self.peek() != CLOSE {
+				return Wrong.At("expected \} after the variants")
+			}
+			self.i += 1
+			return s
+		}
+		if self.peek() != CLOSE {
+			return Wrong.At("expected \}")
+		}
+		self.i += 1
+		e
+	}
+
+	// A select's variants after `->`: exactly one default, `*[…]`.
+	fn variants(mut self, on: Expr) -> Wrong!Expr {
+		let mut vs: [..]Variant
+		let mut default := -1
+		while true {
+			self.blank()
+			let star := self.peek() == STAR
+			if star {
+				self.i += 1
+			}
+			if self.peek() != LSQ {
+				if star {
+					return Wrong.At("expected [ after *")
+				}
+				break
+			}
+			self.i += 1
+			self.blank()
+			let mut number := false
+			let mut key := ""
+			if is_digit(self.peek()) or self.peek() == DASH {
+				number = true
+				key = self.number_text()
+			} else {
+				key = try self.ident()
+			}
+			self.blank()
+			if self.peek() != RSQ {
+				return Wrong.At("expected ] after [{key}")
+			}
+			self.i += 1
+			if star {
+				if default >= 0 {
+					return Wrong.At("more than one default variant")
+				}
+				default = len(vs)
+			}
+			let value := try self.pattern()
+			vs.append(Variant{key: key, number: number, value: value})
+		}
+		if len(vs) == 0 {
+			return Wrong.At("a select has no variants")
+		}
+		if default < 0 {
+			return Wrong.At("a select has no default variant (*[…])")
+		}
+		Expr.Select([..][on.clone()], vs, default)
+	}
+
+	// A number's text: `-`, digits, `.` and digits.
+	fn number_text(mut self) -> str {
+		let start := self.i
+		if self.peek() == DASH {
+			self.i += 1
+		}
+		while is_digit(self.peek()) or self.peek() == DOT {
+			self.i += 1
+		}
+		self.src[start..self.i]
+	}
+
+	// An inline expression: a literal, a variable, a message, a term, a
+	// call, a nested placeable.
+	fn inline(mut self) -> Wrong!Expr {
+		let c := self.peek()
+		if c == QUOTE {
+			return self.string()
+		}
+		if is_digit(c) or (c == DASH and is_digit(self.peek(k: 1))) {
+			let t := self.number_text()
+			let n := t.parse_float() else { return Wrong.At("not a number: {t}") }
+			return Expr.Num(n, t)
+		}
+		if c == DOLLAR {
+			self.i += 1
+			return Expr.Var(try self.ident())
+		}
+		if c == OPEN {
+			self.i += 1
+			return self.placeable()
+		}
+		if c == DASH {
+			self.i += 1
+			let id := "-{try self.ident()}"
+			let attr := try self.attr()
+			let mut named: [..]Named
+			if self.peek() == LPAREN {
+				let _, n := try self.call_args()
+				named = n
+			}
+			return Expr.Term(id, attr, named)
+		}
+		let id := try self.ident()
+		if self.peek() == LPAREN {
+			if id.upper() != id {
+				return Wrong.At("a function's name is in capitals: {id}")
+			}
+			let pos, named := try self.call_args()
+			return Expr.Call(id, pos, named)
+		}
+		Expr.Msg(id, try self.attr())
+	}
+
+	// `.name` after a reference, "" when none.
+	fn attr(mut self) -> Wrong!str {
+		if self.peek() != DOT {
+			return ""
+		}
+		self.i += 1
+		self.ident()
+	}
+
+	// A call's arguments after its name: positional ones, then `name:
+	// literal`s.
+	fn call_args(mut self) -> Wrong!([..]Expr, [..]Named) {
+		self.i += 1
+		let mut pos: [..]Expr
+		let mut named: [..]Named
+		while true {
+			self.blank()
+			if self.peek() == RPAREN {
+				self.i += 1
+				break
+			}
+			let e := try self.inline()
+			self.blank()
+			if self.peek() == COLON {
+				self.i += 1
+				self.blank()
+				let name := match e {
+					Msg(id, _) => id
+					_ => return Wrong.At("a named argument's name is a name")
+				}
+				let v := try self.inline()
+				named.append(Named{name: name, value: [..][v]})
+			} else {
+				pos.append(e)
+			}
+			self.blank()
+			if self.peek() == COMMA {
+				self.i += 1
+			} else if self.peek() != RPAREN {
+				return Wrong.At("expected , or ) in a call")
+			}
+		}
+		(pos, named)
+	}
+
+	// A string literal after its `"`: `\"`, `\\`, `\uXXXX`, `\UXXXXXX`.
+	fn string(mut self) -> Wrong!Expr {
+		self.i += 1
+		let mut out := ""
+		let mut start := self.i
+		while true {
+			if self.i >= len(self.b) or self.peek() == NL {
+				return Wrong.At("a string is not closed")
+			}
+			let c := self.peek()
+			if c == QUOTE {
+				out = "{out}{self.src[start..self.i]}"
+				self.i += 1
+				break
+			}
+			if c == BACKSLASH {
+				out = "{out}{self.src[start..self.i]}"
+				let k := self.peek(k: 1)
+				if k == QUOTE or k == BACKSLASH {
+					out = "{out}{self.src[self.i + 1..self.i + 2]}"
+					self.i += 2
+				} else if k == 117 or k == 85 {
+					let n := if k == 117 { 4 } else { 6 }
+					let hex := self.src[self.i + 2..min(self.i + 2 + n, len(self.b))]
+					let code := hex_of(hex) else { return Wrong.At("not a code point: \\u{hex}") }
+					out = "{out}{code as char}"
+					self.i += 2 + n
+				} else {
+					return Wrong.At("an unknown escape in a string")
+				}
+				start = self.i
+				continue
+			}
+			self.i += 1
+		}
+		Expr.Str(out)
+	}
+}
+
+// The number of hexadecimal digits `h`; none when it has another.
+fn hex_of(h: str) -> ?u32 {
+	let mut n: u32 = 0
+	for c in h.bytes() {
+		let d := if c >= '0' and c <= '9' { c - '0' } else if c >= 'a' and c <= 'f' { c - 'a' + 10 } else if c >= 'A' and c <= 'F' { c - 'A' + 10 } else { return none }
+		n = n * 16 + d as u32
+	}
+	if len(h) == 0 or n > 0x10FFFF { none } else { n }
+}
+
+// The smaller of two.
+fn min(a: i64, b: i64) -> i64 {
+	if a < b { a } else { b }
+}
+
+fn is_alpha(c: u8) -> bool {
+	(c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z')
+}
+
+fn is_digit(c: u8) -> bool {
+	c >= '0' and c <= '9'
+}
+
+// A pattern's pieces made its expressions: each continuation line's
+// common indent taken away, the line breaks text, the spaces at the
+// pattern's end gone, next texts joined.
+fn join(pieces: [..]Piece) -> [..]Expr {
+	let mut least := -1
+	for p in pieces {
+		if let Indent(n) := p {
+			if least < 0 or n < least {
+				least = n
+			}
+		}
+	}
+	let mut out: [..]Expr
+	let mut text := ""
+	// Whether anything was put before: a pattern that begins on the next
+	// line has no break first.
+	let mut any := false
+	for p in pieces {
+		match p {
+			Text(s) => {
+				text = "{text}{s}"
+				any = true
+			}
+			Indent(n) => {
+				text = "{text}{" ".repeat(n - least)}"
+			}
+			Break => {
+				if any {
+					text = "{text}\n"
+				}
+			}
+			Place(e) => {
+				if text != "" {
+					out.append(Expr.Text(text))
+					text = ""
+				}
+				out.append(e)
+				any = true
+			}
+		}
+	}
+	text = text.trim_end()
+	if text != "" {
+		out.append(Expr.Text(text))
+	}
+	out
+}
+
+// The tests' bundle of `text` in language `tag`.
+fn bundle(tag: str, text: str) -> Bundle {
+	let mut b := Bundle.new(tag)
+	let r := parse(text)
+	assert(len(r.errors) == 0)
+	let _ := b.add(r)
+	b
+}
+
+// Message `id` of `b` with `args`, which must go right.
+fn said(b: Bundle, id: str, args: map[str]Arg = {}) -> str {
+	let mut errors: [..]str
+	let s := b.format(id, args, errors)
+	assert(len(errors) == 0)
+	s
+}
+
+test "messages, variables, terms, attributes, multiline patterns, literals" {
+	let b := bundle("en", str.from_utf8(@embed("testdata/fluent/basic.ftl")) else "")
+	assert(said(b, "hello", args: {"name": Arg.Str("Ali")}) == "Hello, Ali!" and said(b, "about") == "About Quill")
+	assert(b.has("save") and b.has("save", attr: "title") and not b.has("only-attr") and b.has("only-attr", attr: "label") and not b.has("nope"))
+	let mut errors: [..]str
+	assert(b.format("save", {}, errors, attr: "title") == "Save the file" and len(errors) == 0)
+	assert(said(b, "multi") == "First line\n  indented\n\nafter a blank")
+	assert(said(b, "lit") == "A\"q\" 42 1.50")
+	assert(said(b, "nest", args: {"name": Arg.Str("x")}) == "Hello, x!")
+}
+
+test "selects: plural categories, exact numbers, strings, a term's attribute, a term's arguments" {
+	let src := str.from_utf8(@embed("testdata/fluent/select.ftl")) else ""
+	let en := bundle("en", src)
+	assert(said(en, "emails", args: {"n": Arg.Num(0.0)}) == "No e-mails" and said(en, "emails", args: {"n": Arg.Num(1.0)}) == "One e-mail" and said(en, "emails", args: {"n": Arg.Num(1234.0)}) == "1,234 e-mails")
+	assert(said(en, "of") == "Of Firefoxa" and said(en, "says") == "He" and said(en, "kind", args: {"k": Arg.Str("cat")}) == "A cat" and said(en, "kind", args: {"k": Arg.Str("dog")}) == "Something")
+}
+
+test "NUMBER and DATETIME in the bundle's language" {
+	let src := str.from_utf8(@embed("testdata/fluent/functions.ftl")) else ""
+	let t := time.DateTime.new(2026, 12, 4, 15, 7, 0) else panic("time")
+	let de := bundle("de", src)
+	assert(said(de, "price", args: {"x": Arg.Num(1234.5)}) == "1.234,50" and said(de, "raw", args: {"x": Arg.Num(1234.5)}) == "1234,5")
+	assert(said(de, "when", args: {"t": Arg.Date(t)}) == "4. Dezember 2026" and said(bundle("en", src), "at", args: {"t": Arg.Date(t)}) == "12/4/26, 3:07 PM")
+}
+
+test "what is wrong: junk reported by its line and skipped; missing things written as Fluent writes them" {
+	let r := parse(str.from_utf8(@embed("testdata/fluent/junk.ftl")) else "")
+	assert(len(r.entries) == 2 and r.entries[0].id == "ok" and r.entries[1].id == "after")
+	assert(len(r.errors) == 5 and r.errors[0].starts_with("line 2:") and r.errors[1].starts_with("line 3:") and r.errors[3].contains("no default"))
+	let b := bundle("en", str.from_utf8(@embed("testdata/fluent/missing.ftl")) else "")
+	let mut errors: [..]str
+	assert(b.format("a", {}, errors) == "\{$who\} and \{missing\} and \{-gone\} and \{FOO()\}" and len(errors) == 4)
+	errors.clear()
+	let _ := b.format("cycle", {}, errors)
+	assert(len(errors) > 0)
+	errors.clear()
+	assert(b.format("nope", {}, errors) == "\{nope\}" and len(errors) == 1)
+	let mut again := Bundle.new("en")
+	assert(len(again.add(parse("x = 1\n"))) == 0 and len(again.add(parse("x = 2\n"))) == 1 and len(again.add(parse("x = 3\n"), over: true)) == 0 and said(again, "x") == "3")
+}

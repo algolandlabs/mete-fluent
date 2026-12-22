@@ -1,0 +1,23 @@
+// lib.mete — mete-fluent: messages in many languages for any Mete program
+//
+//     let r := fluent.parse(text)                 // its mistakes in r.errors
+//     let mut b := fluent.Bundle.new("uz")
+//     b.add(r)
+//     b.format("hello", {"name": fluent.Arg.Str("Ali")}, errors)
+//     fluent.intl.locale("uz").date(d, fluent.intl.Style.Long)
+//
+//   fluent  a `.ftl` file into messages; a message with its arguments
+//   intl    a language's plurals, numbers, dates and relative times
+
+const fluent := @import("fluent.mete")
+pub const intl := @import("intl.mete")
+
+pub const Expr := fluent.Expr
+pub const Named := fluent.Named
+pub const Variant := fluent.Variant
+pub const Attr := fluent.Attr
+pub const Entry := fluent.Entry
+pub const Resource := fluent.Resource
+pub const Arg := fluent.Arg
+pub const Bundle := fluent.Bundle
+pub const parse := fluent.parse

@@ -1,0 +1,603 @@
+// intl.mete — a language's ways with numbers, dates and counts,
+// a subset of CLDR's for en, uz, tr, de and ar: which plural
+// category a number takes, a number's separators and digits, the months'
+// and days' names, the date and time patterns, and "in 3 days" and
+// "3 days ago".
+//
+//     let l := intl.locale("uz")
+//     l.plural(1.0)                          // Plural.One
+//     l.number(1234.5)                       // "1 234,5"
+//     l.date(d, intl.Style.Long)             // "14-dekabr, 2026"
+//     l.relative(-3, intl.Unit.Day)          // "3 kun oldin"
+//
+// What is left out: other numbering systems than the one a language
+// uses by default, ordinals, currencies and percents, other calendars
+// than the Gregorian, time zones (a time is given as it is shown).
+
+const std := @import("std")
+const time := std.time
+
+/// A plural category (CLDR's).
+pub enum Plural {
+	Zero
+	One
+	Two
+	Few
+	Many
+	Other
+
+	/// Its name in Fluent and CLDR: "zero", "one", … "other".
+	pub fn name(self) -> str {
+		match self {
+			Zero => "zero"
+			One => "one"
+			Two => "two"
+			Few => "few"
+			Many => "many"
+			Other => "other"
+		}
+	}
+
+	// Its place in a list of the six (zero first).
+	fn at(self) -> i64 {
+		match self {
+			Zero => 0
+			One => 1
+			Two => 2
+			Few => 3
+			Many => 4
+			Other => 5
+		}
+	}
+}
+
+/// How much of a date or a time is shown (CLDR's lengths).
+pub enum Style {
+	Full
+	Long
+	Medium
+	Short
+	/// Not shown at all.
+	None
+}
+
+/// A unit of a relative time.
+pub enum Unit {
+	Second
+	Minute
+	Hour
+	Day
+	Week
+	Month
+	Year
+}
+
+// A unit's words: "in {0} days" and "{0} days ago" by plural category
+// (zero first; "" takes other's).
+struct UnitWords {
+	future: [..]str
+	past: [..]str
+}
+
+/// A language's ways (see the top of the file).
+pub struct Locale {
+	/// Its tag: "en", "uz", …
+	pub tag: str
+	/// The decimal and group separators; the digits 0 to 9.
+	pub decimal: str = "."
+	pub group: str = ","
+	pub digits: [..]str = [..][]
+	/// The months as a title (standalone), in a date (format), short.
+	pub months: [..]str
+	pub months_in_date: [..]str
+	pub months_short: [..]str
+	/// The days, Monday first: whole, short, as a calendar's column.
+	pub days: [..]str
+	pub days_short: [..]str
+	pub days_min: [..]str
+	/// The week's first day.
+	pub first_day: time.Weekday = time.Weekday.Monday
+	/// Before and after noon ("AM", "PM").
+	pub am: str = "AM"
+	pub pm: str = "PM"
+	/// The date's patterns, full to short; the time's, medium and short;
+	/// how a date and a time go together (`{1}` the date, `{0}` the time).
+	pub dates: [..]str
+	pub times: [..]str
+	pub joined: str = "\{1\}, \{0\}"
+	/// Yesterday, today, tomorrow.
+	pub days_near: [..]str
+	// Each unit's words, Unit's order.
+	units: [..]UnitWords
+
+	/// The plural category of `n` (CLDR's cardinal rules).
+	pub fn plural(self, n: f64) -> Plural {
+		plural_of(self.tag, n)
+	}
+
+	/// `n` written with its separators and digits: at least `min` and at
+	/// most `max` digits after the point (rounded), grouped by thousands
+	/// unless `grouping` is false.
+	pub fn number(self, n: f64, min: i64 = 0, max: i64 = 3, grouping: bool = true) -> str {
+		let neg := n < 0.0
+		let whole, frac := digits_of(if neg { -n } else { n }, min, max)
+		let mut out := ""
+		let count := len(whole)
+		for i in 0..count {
+			if grouping and i > 0 and (count - i) % 3 == 0 {
+				out = "{out}{self.group}"
+			}
+			out = "{out}{self.digit(whole[i..i + 1])}"
+		}
+		if frac != "" {
+			out = "{out}{self.decimal}"
+			for i in 0..len(frac) {
+				out = "{out}{self.digit(frac[i..i + 1])}"
+			}
+		}
+		if neg and out != self.digit("0") { "-{out}" } else { out }
+	}
+
+	// Digit `d` ("0" to "9") in the language's digits.
+	fn digit(self, d: str) -> str {
+		if len(self.digits) != 10 {
+			return d
+		}
+		let i := d.parse_int() else { return d }
+		self.digits[i]
+	}
+
+	/// Date `d` in style `s` ("14 December 2026" for Long in en).
+	pub fn date(self, d: time.Date, s: Style = Style.Medium) -> str {
+		let at := style_at(s)
+		if at < 0 or at >= len(self.dates) {
+			return ""
+		}
+		self.pattern(self.dates[at], d, 0, 0, 0)
+	}
+
+	/// The time `hour`:`minute`:`second` in style `s` (Medium shows the
+	/// seconds, Short not).
+	pub fn time(self, hour: i64, minute: i64, second: i64 = 0, s: Style = Style.Short) -> str {
+		let p := if s == Style.Short { self.times[1] } else if s == Style.None { return "" } else { self.times[0] }
+		self.pattern(p, time.Date.from_days(0), hour, minute, second)
+	}
+
+	/// Date and time `t`, each in its style.
+	pub fn date_time(self, t: time.DateTime, date: Style = Style.Medium, clock: Style = Style.Short) -> str {
+		let d := self.date(t.date(), s: date)
+		let c := self.time(t.hour(), t.minute(), second: t.second(), s: clock)
+		if d == "" {
+			return c
+		}
+		if c == "" {
+			return d
+		}
+		self.joined.replace("\{1\}", d).replace("\{0\}", c)
+	}
+
+	/// `n` units from now: "in 3 days" (n > 0), "3 days ago" (n < 0);
+	/// for days, -1, 0 and 1 are yesterday, today and tomorrow unless
+	/// `numeric`.
+	pub fn relative(self, n: i64, unit: Unit, numeric: bool = false) -> str {
+		if unit == Unit.Day and not numeric and n >= -1 and n <= 1 and len(self.days_near) == 3 {
+			return self.days_near[n + 1]
+		}
+		let w := self.units[unit_at(unit)].clone()
+		let forms := if n < 0 { w.past } else { w.future }
+		let k := if n < 0 { -n } else { n }
+		let mut p := forms[self.plural(k as f64).at()]
+		if p == "" {
+			p = forms[5]
+		}
+		p.replace("\{0\}", self.number(k as f64))
+	}
+
+	/// The words of `seconds` from now in the largest unit that fits
+	/// ("in 2 hours", "5 minutes ago", "yesterday").
+	pub fn ago(self, seconds: i64) -> str {
+		let a := if seconds < 0 { -seconds } else { seconds }
+		let sign := if seconds < 0 { -1 } else { 1 }
+		if a < 60 {
+			return self.relative(sign * a, Unit.Second)
+		}
+		if a < 3600 {
+			return self.relative(sign * (a / 60), Unit.Minute)
+		}
+		if a < 86400 {
+			return self.relative(sign * (a / 3600), Unit.Hour)
+		}
+		if a < 7 * 86400 {
+			return self.relative(sign * (a / 86400), Unit.Day)
+		}
+		if a < 30 * 86400 {
+			return self.relative(sign * (a / (7 * 86400)), Unit.Week)
+		}
+		if a < 365 * 86400 {
+			return self.relative(sign * (a / (30 * 86400)), Unit.Month)
+		}
+		self.relative(sign * (a / (365 * 86400)), Unit.Year)
+	}
+
+	// CLDR pattern `p` of date `d` and the time `h`:`mi`:`s`: letters
+	// repeated make a field (y, M, d, E, H, h, m, s, a), 'quoted' text is
+	// itself.
+	fn pattern(self, p: str, d: time.Date, h: i64, mi: i64, s: i64) -> str {
+		let b := p.bytes()
+		let mut out := ""
+		let mut i := 0
+		while i < len(b) {
+			let c := b[i]
+			let quote: u8 = '\''
+			if c == quote {
+				let mut j := i + 1
+				while j < len(b) and b[j] != quote {
+					j += 1
+				}
+				out = "{out}{p[i + 1..j]}"
+				i = j + 1
+				continue
+			}
+			let is_letter := (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z')
+			if not is_letter {
+				// A character as it is (all of its bytes).
+				let mut j := i + 1
+				while j < len(b) and b[j] & 0xC0 == 0x80 {
+					j += 1
+				}
+				out = "{out}{p[i..j]}"
+				i = j
+				continue
+			}
+			let mut j := i
+			while j < len(b) and b[j] == c {
+				j += 1
+			}
+			out = "{out}{self.field(c, j - i, d, h, mi, s)}"
+			i = j
+		}
+		out
+	}
+
+	// Field letter `c` written `n` times.
+	fn field(self, c: u8, n: i64, d: time.Date, h: i64, mi: i64, s: i64) -> str {
+		let wd := weekday_at(d.weekday())
+		match c {
+			'y' => if n == 2 { self.padded(d.year() % 100, 2) } else { self.padded(d.year(), 1) }
+			'M' => if n >= 4 { self.months_in_date[d.month() - 1] } else if n == 3 { self.months_short[d.month() - 1] } else { self.padded(d.month(), n) }
+			'L' => if n >= 4 { self.months[d.month() - 1] } else { self.padded(d.month(), n) }
+			'd' => self.padded(d.day(), n)
+			'E' => if n >= 4 { self.days[wd] } else { self.days_short[wd] }
+			'H' => self.padded(h, n)
+			'h' => self.padded(if h % 12 == 0 { 12 } else { h % 12 }, n)
+			'm' => self.padded(mi, n)
+			's' => self.padded(s, n)
+			'a' => if h < 12 { self.am } else { self.pm }
+			_ => ""
+		}
+	}
+
+	// `v` in at least `n` digits, the language's.
+	fn padded(self, v: i64, n: i64) -> str {
+		pad_digits(self.number(v as f64, grouping: false), n, self.digit("0"))
+	}
+}
+
+// `t` with `zero`s before it until it has `n` digits (a number written
+// in a language's digits, each one character).
+fn pad_digits(t: str, n: i64, zero: str) -> str {
+	let mut out := t
+	while out.char_count() < n {
+		out = "{zero}{out}"
+	}
+	out
+}
+
+// A style's place in a locale's dates (Full first); -1 for None.
+fn style_at(s: Style) -> i64 {
+	match s {
+		Full => 0
+		Long => 1
+		Medium => 2
+		Short => 3
+		None => -1
+	}
+}
+
+// A unit's place in a locale's units.
+fn unit_at(u: Unit) -> i64 {
+	match u {
+		Second => 0
+		Minute => 1
+		Hour => 2
+		Day => 3
+		Week => 4
+		Month => 5
+		Year => 6
+	}
+}
+
+// A weekday's place, Monday 0.
+fn weekday_at(w: time.Weekday) -> i64 {
+	match w {
+		Monday => 0
+		Tuesday => 1
+		Wednesday => 2
+		Thursday => 3
+		Friday => 4
+		Saturday => 5
+		Sunday => 6
+	}
+}
+
+// The digits of `n` (not negative) before and after the point: at most
+// `max` after it, rounded half away from zero, their trailing zeros gone
+// down to `min`.
+fn digits_of(n: f64, min: i64, max: i64) -> (str, str) {
+	let mut scale := 1.0
+	for _ in 0..max {
+		scale *= 10.0
+	}
+	let all := (n * scale + 0.5) as i64
+	let whole := all / (scale as i64)
+	let mut frac := "{all % (scale as i64)}"
+	while len(frac) < max {
+		frac = "0{frac}"
+	}
+	if max == 0 {
+		frac = ""
+	}
+	let zero: u8 = '0'
+	while len(frac) > min and frac.bytes()[len(frac) - 1] == zero {
+		frac = frac[0..len(frac) - 1]
+	}
+	("{whole}", frac)
+}
+
+// The CLDR cardinal rule of language `tag` for `n`: i its integer part,
+// v how many digits it has after the point.
+fn plural_of(tag: str, n: f64) -> Plural {
+	let a := if n < 0.0 { -n } else { n }
+	let i := a as i64
+	let whole := (i as f64) == a
+	match tag {
+		"uz" => if a == 1.0 { Plural.One } else { Plural.Other }
+		"tr" => if a == 1.0 { Plural.One } else { Plural.Other }
+		"ar" => {
+			if not whole {
+				return Plural.Other
+			}
+			let m100 := i % 100
+			if i == 0 { Plural.Zero } else if i == 1 { Plural.One } else if i == 2 { Plural.Two } else if m100 >= 3 and m100 <= 10 { Plural.Few } else if m100 >= 11 { Plural.Many } else { Plural.Other }
+		}
+		_ => if i == 1 and whole { Plural.One } else { Plural.Other }
+	}
+}
+
+/// The languages there are data for.
+pub const TAGS := [..]["en", "uz", "tr", "de", "ar"]
+
+/// The language of tag `tag` ("tr", "tr-TR", "uz_UZ.UTF-8"); English when
+/// there is no data for it.
+pub fn locale(tag: str) -> Locale {
+	match language_of(tag) {
+		"uz" => uz()
+		"tr" => tr()
+		"de" => de()
+		"ar" => ar()
+		_ => en()
+	}
+}
+
+/// The language subtag of `tag`, small: "pt-BR" and "pt_BR.UTF-8" are
+/// "pt".
+pub fn language_of(tag: str) -> str {
+	let b := tag.bytes()
+	let mut j := 0
+	while j < len(b) and ((b[j] >= 'a' and b[j] <= 'z') or (b[j] >= 'A' and b[j] <= 'Z')) {
+		j += 1
+	}
+	tag[0..j].lower()
+}
+
+// A unit's words with one form for every number.
+fn same(future: str, past: str) -> UnitWords {
+	UnitWords{future: [..]["", "", "", "", "", future], past: [..]["", "", "", "", "", past]}
+}
+
+// A unit's words for one and for the others.
+fn one_other(f1: str, f: str, p1: str, p: str) -> UnitWords {
+	UnitWords{future: [..]["", f1, "", "", "", f], past: [..]["", p1, "", "", "", p]}
+}
+
+fn en() -> Locale {
+	Locale{
+		tag: "en",
+		months: [..]["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+		months_in_date: [..]["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+		months_short: [..]["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+		days: [..]["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+		days_short: [..]["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+		days_min: [..]["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"],
+		first_day: time.Weekday.Sunday,
+		dates: [..]["EEEE, MMMM d, y", "MMMM d, y", "MMM d, y", "M/d/yy"],
+		times: [..]["h:mm:ss a", "h:mm a"],
+		days_near: [..]["yesterday", "today", "tomorrow"],
+		units: [..][
+			one_other("in \{0\} second", "in \{0\} seconds", "\{0\} second ago", "\{0\} seconds ago"),
+			one_other("in \{0\} minute", "in \{0\} minutes", "\{0\} minute ago", "\{0\} minutes ago"),
+			one_other("in \{0\} hour", "in \{0\} hours", "\{0\} hour ago", "\{0\} hours ago"),
+			one_other("in \{0\} day", "in \{0\} days", "\{0\} day ago", "\{0\} days ago"),
+			one_other("in \{0\} week", "in \{0\} weeks", "\{0\} week ago", "\{0\} weeks ago"),
+			one_other("in \{0\} month", "in \{0\} months", "\{0\} month ago", "\{0\} months ago"),
+			one_other("in \{0\} year", "in \{0\} years", "\{0\} year ago", "\{0\} years ago"),
+		],
+	}
+}
+
+fn uz() -> Locale {
+	Locale{
+		tag: "uz",
+		decimal: ",",
+		group: "\u{a0}",
+		months: [..]["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul", "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr"],
+		months_in_date: [..]["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"],
+		months_short: [..]["yan", "fev", "mar", "apr", "may", "iyn", "iyl", "avg", "sen", "okt", "noy", "dek"],
+		days: [..]["dushanba", "seshanba", "chorshanba", "payshanba", "juma", "shanba", "yakshanba"],
+		days_short: [..]["Dush", "Sesh", "Chor", "Pay", "Jum", "Shan", "Yak"],
+		days_min: [..]["Du", "Se", "Ch", "Pa", "Ju", "Sh", "Ya"],
+		am: "TO",
+		pm: "TK",
+		dates: [..]["EEEE, d-MMMM, y", "d-MMMM, y", "d-MMM, y", "dd/MM/yy"],
+		times: [..]["HH:mm:ss", "HH:mm"],
+		days_near: [..]["kecha", "bugun", "ertaga"],
+		units: [..][
+			same("\{0\} soniyadan keyin", "\{0\} soniya oldin"),
+			same("\{0\} daqiqadan keyin", "\{0\} daqiqa oldin"),
+			same("\{0\} soatdan keyin", "\{0\} soat oldin"),
+			same("\{0\} kundan keyin", "\{0\} kun oldin"),
+			same("\{0\} haftadan keyin", "\{0\} hafta oldin"),
+			same("\{0\} oydan keyin", "\{0\} oy oldin"),
+			same("\{0\} yildan keyin", "\{0\} yil oldin"),
+		],
+	}
+}
+
+fn tr() -> Locale {
+	Locale{
+		tag: "tr",
+		decimal: ",",
+		group: ".",
+		months: [..]["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"],
+		months_in_date: [..]["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"],
+		months_short: [..]["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"],
+		days: [..]["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"],
+		days_short: [..]["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"],
+		days_min: [..]["Pt", "Sa", "Ça", "Pe", "Cu", "Ct", "Pz"],
+		am: "ÖÖ",
+		pm: "ÖS",
+		dates: [..]["d MMMM y EEEE", "d MMMM y", "d MMM y", "d.MM.y"],
+		times: [..]["HH:mm:ss", "HH:mm"],
+		days_near: [..]["dün", "bugün", "yarın"],
+		units: [..][
+			same("\{0\} saniye sonra", "\{0\} saniye önce"),
+			same("\{0\} dakika sonra", "\{0\} dakika önce"),
+			same("\{0\} saat sonra", "\{0\} saat önce"),
+			same("\{0\} gün sonra", "\{0\} gün önce"),
+			same("\{0\} hafta sonra", "\{0\} hafta önce"),
+			same("\{0\} ay sonra", "\{0\} ay önce"),
+			same("\{0\} yıl sonra", "\{0\} yıl önce"),
+		],
+	}
+}
+
+fn de() -> Locale {
+	Locale{
+		tag: "de",
+		decimal: ",",
+		group: ".",
+		months: [..]["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"],
+		months_in_date: [..]["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"],
+		months_short: [..]["Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez."],
+		days: [..]["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"],
+		days_short: [..]["Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa.", "So."],
+		days_min: [..]["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
+		dates: [..]["EEEE, d. MMMM y", "d. MMMM y", "dd.MM.y", "dd.MM.yy"],
+		times: [..]["HH:mm:ss", "HH:mm"],
+		days_near: [..]["gestern", "heute", "morgen"],
+		units: [..][
+			one_other("in \{0\} Sekunde", "in \{0\} Sekunden", "vor \{0\} Sekunde", "vor \{0\} Sekunden"),
+			one_other("in \{0\} Minute", "in \{0\} Minuten", "vor \{0\} Minute", "vor \{0\} Minuten"),
+			one_other("in \{0\} Stunde", "in \{0\} Stunden", "vor \{0\} Stunde", "vor \{0\} Stunden"),
+			one_other("in \{0\} Tag", "in \{0\} Tagen", "vor \{0\} Tag", "vor \{0\} Tagen"),
+			one_other("in \{0\} Woche", "in \{0\} Wochen", "vor \{0\} Woche", "vor \{0\} Wochen"),
+			one_other("in \{0\} Monat", "in \{0\} Monaten", "vor \{0\} Monat", "vor \{0\} Monaten"),
+			one_other("in \{0\} Jahr", "in \{0\} Jahren", "vor \{0\} Jahr", "vor \{0\} Jahren"),
+		],
+	}
+}
+
+// An Arabic unit's words: one, two, few (3–10), many (11–99), other,
+// "خلال …" and "قبل …".
+fn ar_unit(one: str, two: str, few: str, many: str, other: str) -> UnitWords {
+	let forms := [..]["", one, two, "\{0\} {few}", "\{0\} {many}", "\{0\} {other}"]
+	let mut future: [..]str
+	let mut past: [..]str
+	for f in forms {
+		future.append(if f == "" { "" } else { "خلال {f}" })
+		past.append(if f == "" { "" } else { "قبل {f}" })
+	}
+	UnitWords{future: future, past: past}
+}
+
+fn ar() -> Locale {
+	let months := [..]["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]
+	let days := [..]["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
+	Locale{
+		tag: "ar",
+		decimal: "٫",
+		group: "٬",
+		digits: [..]["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"],
+		months: months.clone(),
+		months_in_date: months.clone(),
+		months_short: months,
+		days: days.clone(),
+		days_short: days,
+		days_min: [..]["ن", "ث", "ر", "خ", "ج", "س", "ح"],
+		first_day: time.Weekday.Saturday,
+		am: "ص",
+		pm: "م",
+		dates: [..]["EEEE، d MMMM y", "d MMMM y", "dd‏/MM‏/y", "d‏/M‏/y"],
+		times: [..]["h:mm:ss a", "h:mm a"],
+		joined: "\{1\}، \{0\}",
+		days_near: [..]["أمس", "اليوم", "غدًا"],
+		units: [..][
+			ar_unit("ثانية واحدة", "ثانيتين", "ثوانٍ", "ثانية", "ثانية"),
+			ar_unit("دقيقة واحدة", "دقيقتين", "دقائق", "دقيقة", "دقيقة"),
+			ar_unit("ساعة واحدة", "ساعتين", "ساعات", "ساعة", "ساعة"),
+			ar_unit("يوم واحد", "يومين", "أيام", "يومًا", "يوم"),
+			ar_unit("أسبوع واحد", "أسبوعين", "أسابيع", "أسبوعًا", "أسبوع"),
+			ar_unit("شهر واحد", "شهرين", "أشهر", "شهرًا", "شهر"),
+			ar_unit("سنة واحدة", "سنتين", "سنوات", "سنة", "سنة"),
+		],
+	}
+}
+
+test "plurals: each language's rule" {
+	let one := Plural.One
+	assert(locale("en").plural(1.0) == one and locale("en").plural(1.5) == Plural.Other and locale("en").plural(0.0) == Plural.Other)
+	assert(locale("de").plural(1.0) == one and locale("de").plural(2.0) == Plural.Other)
+	assert(locale("uz").plural(1.0) == one and locale("uz").plural(5.0) == Plural.Other)
+	assert(locale("tr").plural(1.0) == one and locale("tr").plural(11.0) == Plural.Other)
+	let ar := locale("ar")
+	assert(ar.plural(0.0) == Plural.Zero and ar.plural(1.0) == one and ar.plural(2.0) == Plural.Two and ar.plural(3.0) == Plural.Few and ar.plural(110.0) == Plural.Few)
+	assert(ar.plural(11.0) == Plural.Many and ar.plural(99.0) == Plural.Many and ar.plural(100.0) == Plural.Other and ar.plural(102.0) == Plural.Other)
+}
+
+test "numbers: separators, digits, rounding, fraction digits" {
+	assert(locale("en").number(1234567.891) == "1,234,567.891" and locale("en").number(-0.0004) == "0")
+	assert(locale("de").number(1234.5) == "1.234,5" and locale("tr").number(1234.5) == "1.234,5")
+	assert(locale("uz").number(1234.5) == "1\u{a0}234,5" and locale("uz").number(999.0) == "999")
+	assert(locale("en").number(2.0, min: 2) == "2.00" and locale("en").number(2.005, max: 2) == "2.01" and locale("en").number(1234.0, grouping: false) == "1234")
+	assert(locale("ar").number(1234.5) == "١٬٢٣٤٫٥")
+	assert(locale("pt-BR").tag == "en" and language_of("uz_UZ.UTF-8") == "uz")
+}
+
+test "dates and times in each language" {
+	let d := time.Date.new(2026, 12, 4) else panic("date")
+	assert(locale("en").date(d, s: Style.Full) == "Friday, December 4, 2026" and locale("en").date(d, s: Style.Short) == "12/4/26")
+	assert(locale("uz").date(d, s: Style.Long) == "4-dekabr, 2026" and locale("uz").date(d, s: Style.Full) == "juma, 4-dekabr, 2026")
+	assert(locale("tr").date(d, s: Style.Full) == "4 Aralık 2026 Cuma" and locale("de").date(d, s: Style.Long) == "4. Dezember 2026")
+	assert(locale("ar").date(d, s: Style.Long) == "٤ ديسمبر ٢٠٢٦")
+	assert(locale("en").time(15, 7) == "3:07 PM" and locale("en").time(0, 5, second: 9, s: Style.Medium) == "12:05:09 AM" and locale("de").time(9, 5) == "09:05")
+	let t := time.DateTime.new(2026, 12, 4, 15, 7, 0) else panic("time")
+	assert(locale("en").date_time(t) == "Dec 4, 2026, 3:07 PM" and locale("uz").date_time(t, date: Style.Short) == "04/12/26, 15:07")
+}
+
+test "relative times: words near, plurals, both ways" {
+	let en := locale("en")
+	assert(en.relative(-1, Unit.Day) == "yesterday" and en.relative(-1, Unit.Day, numeric: true) == "1 day ago" and en.relative(3, Unit.Hour) == "in 3 hours")
+	assert(locale("uz").relative(-2, Unit.Week) == "2 hafta oldin" and locale("de").relative(3, Unit.Day) == "in 3 Tagen" and locale("tr").relative(1, Unit.Month) == "1 ay sonra")
+	assert(locale("ar").relative(2, Unit.Day) == "خلال يومين" and locale("ar").relative(-5, Unit.Day) == "قبل ٥ أيام")
+	assert(en.ago(-90) == "1 minute ago" and en.ago(7200) == "in 2 hours" and en.ago(-86400) == "yesterday" and en.ago(-40 * 86400) == "1 month ago")
+}

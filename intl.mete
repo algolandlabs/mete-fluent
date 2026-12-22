@@ -107,6 +107,8 @@ pub struct Locale {
 	pub joined: str = "\{1\}, \{0\}"
 	/// Yesterday, today, tomorrow.
 	pub days_near: [..]str
+	/// This moment.
+	pub now: str = "now"
 	// Each unit's words, Unit's order.
 	units: [..]UnitWords
 
@@ -191,6 +193,13 @@ pub struct Locale {
 			p = forms[5]
 		}
 		p.replace("\{0\}", self.number(k as f64))
+	}
+
+	/// The words of `unit` in the future and in the past, `{0}` its number,
+	/// by plural category (`Plural`'s order; "" takes the last, other's).
+	pub fn unit_words(self, unit: Unit) -> ([..]str, [..]str) {
+		let w := self.units[unit_at(unit)].clone()
+		(w.future.clone(), w.past.clone())
 	}
 
 	/// The words of `seconds` from now in the largest unit that fits
@@ -422,6 +431,7 @@ fn en() -> Locale {
 		first_day: time.Weekday.Sunday,
 		dates: [..]["EEEE, MMMM d, y", "MMMM d, y", "MMM d, y", "M/d/yy"],
 		times: [..]["h:mm:ss a", "h:mm a"],
+		now: "now",
 		days_near: [..]["yesterday", "today", "tomorrow"],
 		units: [..][
 			one_other("in \{0\} second", "in \{0\} seconds", "\{0\} second ago", "\{0\} seconds ago"),
@@ -450,6 +460,7 @@ fn uz() -> Locale {
 		pm: "TK",
 		dates: [..]["EEEE, d-MMMM, y", "d-MMMM, y", "d-MMM, y", "dd/MM/yy"],
 		times: [..]["HH:mm:ss", "HH:mm"],
+		now: "hozir",
 		days_near: [..]["kecha", "bugun", "ertaga"],
 		units: [..][
 			same("\{0\} soniyadan keyin", "\{0\} soniya oldin"),
@@ -478,6 +489,7 @@ fn tr() -> Locale {
 		pm: "ÖS",
 		dates: [..]["d MMMM y EEEE", "d MMMM y", "d MMM y", "d.MM.y"],
 		times: [..]["HH:mm:ss", "HH:mm"],
+		now: "şimdi",
 		days_near: [..]["dün", "bugün", "yarın"],
 		units: [..][
 			same("\{0\} saniye sonra", "\{0\} saniye önce"),
@@ -504,6 +516,7 @@ fn de() -> Locale {
 		days_min: [..]["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
 		dates: [..]["EEEE, d. MMMM y", "d. MMMM y", "dd.MM.y", "dd.MM.yy"],
 		times: [..]["HH:mm:ss", "HH:mm"],
+		now: "jetzt",
 		days_near: [..]["gestern", "heute", "morgen"],
 		units: [..][
 			one_other("in \{0\} Sekunde", "in \{0\} Sekunden", "vor \{0\} Sekunde", "vor \{0\} Sekunden"),
@@ -550,6 +563,7 @@ fn ar() -> Locale {
 		dates: [..]["EEEE، d MMMM y", "d MMMM y", "dd‏/MM‏/y", "d‏/M‏/y"],
 		times: [..]["h:mm:ss a", "h:mm a"],
 		joined: "\{1\}، \{0\}",
+		now: "الآن",
 		days_near: [..]["أمس", "اليوم", "غدًا"],
 		units: [..][
 			ar_unit("ثانية واحدة", "ثانيتين", "ثوانٍ", "ثانية", "ثانية"),
@@ -597,6 +611,7 @@ test "dates and times in each language" {
 test "relative times: words near, plurals, both ways" {
 	let en := locale("en")
 	assert(en.relative(-1, Unit.Day) == "yesterday" and en.relative(-1, Unit.Day, numeric: true) == "1 day ago" and en.relative(3, Unit.Hour) == "in 3 hours")
+	assert(en.now == "now" and locale("uz").now == "hozir" and en.unit_words(Unit.Day).1[5] == "\{0\} days ago" and len(en.unit_words(Unit.Day).0) == 6)
 	assert(locale("uz").relative(-2, Unit.Week) == "2 hafta oldin" and locale("de").relative(3, Unit.Day) == "in 3 Tagen" and locale("tr").relative(1, Unit.Month) == "1 ay sonra")
 	assert(locale("ar").relative(2, Unit.Day) == "خلال يومين" and locale("ar").relative(-5, Unit.Day) == "قبل ٥ أيام")
 	assert(en.ago(-90) == "1 minute ago" and en.ago(7200) == "in 2 hours" and en.ago(-86400) == "yesterday" and en.ago(-40 * 86400) == "1 month ago")

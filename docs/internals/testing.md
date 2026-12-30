@@ -17,6 +17,7 @@ A mistake that is mended gets a test that failed before.
 | In `testdata/` | Is |
 |---|---|
 | `*.ftl` | small files for the tests of `bundle.mete` |
+| `en`, `uz`, `tr`, `kk`, `ky`, `az`, `tk`, `kaa` `.ftl` | the same messages in each language; `kk` is Kazakh, `ky` Kyrgyz, `tk` Turkmen, `kaa` Karakalpak |
 | `spec/*.ftl` | the files of the Fluent specification's own tests, as they are |
 | `spec/expected.txt` | what the specification says is in them |
 | `intl.txt` | what `Intl` of Node writes: [its lines](#internals-languages.tests) |

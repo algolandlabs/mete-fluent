@@ -424,6 +424,29 @@ test "selects: plural categories, exact numbers, strings, a term's attribute, a 
 	assert(said(en, "of") == "Of Firefoxa" and said(en, "says") == "He" and said(en, "kind", args: {"k": Arg.Str("cat")}) == "A cat" and said(en, "kind", args: {"k": Arg.Str("dog")}) == "Something")
 }
 
+// The example of each language says the same: `hello`, `save` with a title, `files`.
+test "the examples in each language" {
+	let examples := [
+		("en", @embed("testdata/en.ftl"), "Hello, Ali!", "Save the file", ["No files", "One file", "3 files"]),
+		("uz", @embed("testdata/uz.ftl"), "Salom, Ali!", "Faylni saqlash", ["Fayl yoʻq", "Bitta fayl", "3 ta fayl"]),
+		("tr", @embed("testdata/tr.ftl"), "Merhaba, Ali!", "Dosyayı kaydet", ["Dosya yok", "Bir dosya", "3 dosya"]),
+		("kk", @embed("testdata/kk.ftl"), "Сәлем, Ali!", "Файлды сақтау", ["Файл жоқ", "Бір файл", "3 файл"]),
+		("ky", @embed("testdata/ky.ftl"), "Салам, Ali!", "Файлды сактоо", ["Файл жок", "Бир файл", "3 файл"]),
+		("az", @embed("testdata/az.ftl"), "Salam, Ali!", "Faylı yadda saxla", ["Fayl yoxdur", "Bir fayl", "3 fayl"]),
+		("tk", @embed("testdata/tk.ftl"), "Salam, Ali!", "Faýly ýatda sakla", ["Faýl ýok", "Bir faýl", "3 faýl"]),
+		("kaa", @embed("testdata/kaa.ftl"), "Sálem, Ali!", "Fayldı saqlaw", ["Fayl joq", "Bir fayl", "3 fayl"]),
+	]
+	for e in examples {
+		let b := bundle(e.0, str.from_utf8(e.1) else "")
+		assert(said(b, "hello", args: {"name": Arg.Str("Ali")}) == e.2)
+		let mut errors: [..]str
+		assert(b.has("save") and b.format("save", {}, errors, attr: "title") == e.3 and len(errors) == 0)
+		for i, n in [0.0, 1.0, 3.0] {
+			assert(said(b, "files", args: {"n": Arg.Num(n)}) == e.4[i])
+		}
+	}
+}
+
 test "NUMBER and DATETIME in the bundle's language" {
 	let src := str.from_utf8(@embed("testdata/functions.ftl")) else ""
 	let t := time.DateTime.new(2026, 12, 4, 15, 7, 0) else panic("time")

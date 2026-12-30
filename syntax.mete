@@ -1,0 +1,802 @@
+// syntax.mete — Fluent's text read (Fluent Syntax 1.0). Input: what is in a
+// `.ftl` file. Output: its messages and terms, and what is wrong in it; never
+// a panic.
+//
+// The grammar is the specification's (`fluent.ebnf`), with its rules of what
+// is valid (`valid.md`). An entry that breaks them is junk: it is reported
+// with its line and passed over, up to the next line that begins with a
+// letter, `-` or `#`.
+
+const std := @import("std")
+
+/// A piece of a pattern: its text, or what stands between `{` and `}`.
+pub enum Expr {
+	/// Text as it is.
+	Text(s: str)
+	/// A string literal, its escapes undone.
+	Str(s: str)
+	/// A number literal, and how it is written: `1.50` shows two digits.
+	Num(n: f64, text: str)
+	/// `$name`.
+	Var(name: str)
+	/// `id` or `id.attr`; `attr` is "" when there is none.
+	Msg(id: str, attr: str)
+	/// `-id`, `-id.attr`, `-id(name: "value")`; the id has its `-`.
+	Term(id: str, attr: str, named: [..]Named)
+	/// `NAME(args, name: value)`.
+	Call(name: str, args: [..]Expr, named: [..]Named)
+	/// `on -> [key] value *[key] value`: `on` is one expression, `default`
+	/// the place of the variant with `*`.
+	Select(on: [..]Expr, variants: [..]Variant, default: i64)
+}
+
+/// A named argument of a call or a term: `minimumFractionDigits: 2`. The
+/// value is one literal.
+pub struct Named {
+	pub name: str
+	pub value: [..]Expr
+}
+
+/// A variant of a select expression: `[one] …`.
+pub struct Variant {
+	pub key: str
+	/// Whether its key is a number.
+	pub number: bool
+	pub value: [..]Expr
+}
+
+/// An attribute of a message or a term: `.title = …`.
+pub struct Attr {
+	pub name: str
+	pub value: [..]Expr
+}
+
+/// A message or a term (its id with its `-`).
+pub struct Entry {
+	pub id: str
+	/// Its value; empty and `has_value` false for a message of attributes
+	/// alone.
+	pub value: [..]Expr = []
+	pub has_value: bool = false
+	pub attrs: [..]Attr = []
+}
+
+/// A `.ftl` file read: its entries, what was wrong in it ("line N: …").
+pub struct Resource {
+	pub entries: [..]Entry = []
+	pub errors: [..]str = []
+}
+
+/// `text` read as Fluent: its entries, and what is wrong in it (each
+/// wrong entry skipped to the next that begins a line).
+pub fn parse(text: str) -> Resource {
+	let mut p := Parser{src: text}
+	let mut r := Resource{}
+	while p.i < len(text) {
+		if p.blank_line() {
+			continue
+		}
+		let start := p.i
+		if p.peek() == '#' {
+			if not p.comment() {
+				r.errors.append("line {p.line_of(start)}: expected a space after #")
+				p.skip_junk()
+			}
+			continue
+		}
+		p.deep = 0
+		let e := p.entry() else |w| {
+			r.errors.append("line {p.line_of(start)}: {why(w)}")
+			p.i = start
+			p.skip_junk()
+			continue
+		}
+		r.entries.append(e)
+		// A wrong attribute: what is before it stands.
+		if p.bad != "" {
+			r.errors.append("line {p.line_of(p.i)}: {p.bad}")
+			p.bad = ""
+			p.skip_junk()
+		}
+	}
+	r
+}
+
+// Placeables inside one another: a text of a million `{` must not end the
+// stack.
+const DEEPEST := 100
+
+// What is wrong where a text is read.
+error Wrong {
+	At(why: str)
+}
+
+fn why(w: Wrong) -> str {
+	match w {
+		At(t) => t
+	}
+}
+
+// A piece of a pattern as it is read: text, a continuation line's
+// indent, a line break, a placeable.
+enum Piece {
+	Text(s: str)
+	Indent(n: i64)
+	Break
+	Place(e: Expr)
+}
+
+// Where the reading of a `.ftl` text is.
+struct Parser {
+	src: str
+	i: i64 = 0
+	// How many placeables what is here is in.
+	deep: i64 = 0
+	// What is wrong with an attribute after a good entry; "" for nothing.
+	bad: str = ""
+	// The line (from 1) of the place `line_at`: places are asked in order.
+	line: i64 = 1
+	line_at: i64 = 0
+
+	// The line of the place `at`, which is not before the last one asked.
+	fn line_of(mut self, at: i64) -> i64 {
+		while self.line_at < at {
+			if self.src.bytes()[self.line_at] == '\n' {
+				self.line += 1
+			}
+			self.line_at += 1
+		}
+		self.line
+	}
+
+	// The byte at `i + k`, 0 past the end.
+	fn peek(self, k: i64 = 0) -> u8 {
+		@inline(true)
+		if self.i + k < len(self.src) { self.src.bytes()[self.i + k] } else { 0 }
+	}
+
+	// How long the line end here is: 1, 2 (`\r\n`), 0 when there is none. A
+	// `\r` alone is a character like another.
+	fn line_end(self) -> i64 {
+		@inline(true)
+		let c := self.peek()
+		if c == '\n' { 1 } else if c == '\r' and self.peek(k: 1) == '\n' { 2 } else { 0 }
+	}
+
+	// Past a line of spaces alone, if this is one.
+	fn blank_line(mut self) -> bool {
+		let back := self.i
+		self.spaces()
+		if self.i >= len(self.src) {
+			return true
+		}
+		let n := self.line_end()
+		if n == 0 {
+			self.i = back
+			return false
+		}
+		self.i += n
+		true
+	}
+
+	// Past the end of this line.
+	fn skip_line(mut self) {
+		while self.i < len(self.src) and self.peek() != '\n' {
+			self.i += 1
+		}
+		if self.i < len(self.src) {
+			self.i += 1
+		}
+	}
+
+	// Past this line and those after it, to one that begins with a letter,
+	// `-` or `#`.
+	fn skip_junk(mut self) {
+		self.skip_line()
+		while self.i < len(self.src) {
+			let c := self.peek()
+			if is_alpha(c) or c == '-' or c == '#' {
+				return
+			}
+			self.skip_line()
+		}
+	}
+
+	// Past a comment's line: one to three `#`, then a space or nothing.
+	fn comment(mut self) -> bool {
+		let mut n := 0
+		while self.peek(k: n) == '#' {
+			n += 1
+		}
+		let c := self.peek(k: n)
+		let good := n <= 3 and (self.i + n >= len(self.src) or c == ' ' or c == '\n' or (c == '\r' and self.peek(k: n + 1) == '\n'))
+		if good {
+			self.skip_line()
+		}
+		good
+	}
+
+	// Past spaces on this line.
+	fn spaces(mut self) {
+		while self.peek() == ' ' {
+			self.i += 1
+		}
+	}
+
+	// Past spaces and line ends.
+	fn blank(mut self) {
+		while true {
+			self.spaces()
+			let n := self.line_end()
+			if n == 0 {
+				return
+			}
+			self.i += n
+		}
+	}
+
+	// An identifier: a letter, then letters, digits, `_` and `-`.
+	fn ident(mut self) -> Wrong!str {
+		if not is_alpha(self.peek()) {
+			return Wrong.At("expected a name")
+		}
+		let start := self.i
+		while is_alpha(self.peek()) or is_digit(self.peek()) or self.peek() == '_' or self.peek() == '-' {
+			self.i += 1
+		}
+		self.src[start..self.i]
+	}
+
+	// `=` after `name`, and the pattern after it.
+	fn definition(mut self, name: str) -> Wrong![..]Expr {
+		self.spaces()
+		if self.peek() != '=' {
+			return Wrong.At("expected = after {name}")
+		}
+		self.i += 1
+		self.spaces()
+		let value := try self.pattern()
+		// (Only `}` ends a pattern before its line does.)
+		if self.i < len(self.src) and self.line_end() == 0 {
+			return Wrong.At("an unmatched \}")
+		}
+		value
+	}
+
+	// A message or a term, its attributes after it.
+	fn entry(mut self) -> Wrong!Entry {
+		let term := self.peek() == '-'
+		if term {
+			self.i += 1
+		}
+		let name := try self.ident()
+		let id := if term { "-{name}" } else { name }
+		let value := try self.definition(id)
+		let mut e := Entry{id: id, has_value: len(value) > 0, value: value}
+		if term and not e.has_value {
+			return Wrong.At("the term {id} has no value")
+		}
+		// Its attributes: lines that begin, after their indent, with `.`.
+		while true {
+			let back := self.i
+			self.blank()
+			if self.i == back or self.peek() != '.' {
+				self.i = back
+				break
+			}
+			let at := self.i
+			let a := self.attribute() else |w| {
+				if not e.has_value and len(e.attrs) == 0 {
+					return w
+				}
+				self.i = at
+				self.bad = why(w)
+				return e
+			}
+			e.attrs.append(a)
+		}
+		if not e.has_value and len(e.attrs) == 0 {
+			return Wrong.At("{id} has no value")
+		}
+		self.i += self.line_end()
+		e
+	}
+
+	fn attribute(mut self) -> Wrong!Attr {
+		self.i += 1
+		let name := try self.ident()
+		let value := try self.definition(".{name}")
+		if len(value) == 0 {
+			return Wrong.At("the attribute .{name} has no value")
+		}
+		Attr{name: name, value: value}
+	}
+
+	// A pattern from here: the rest of the line, then the lines that go on
+	// it. Ends at a line end, a `}` or the end of the text.
+	fn pattern(mut self) -> Wrong![..]Expr {
+		let mut pieces: [..]Piece
+		while self.i < len(self.src) {
+			let c := self.peek()
+			if c == '{' {
+				pieces.append(Piece.Place(try self.placeable()))
+				continue
+			}
+			if c == '}' {
+				break
+			}
+			if self.line_end() > 0 {
+				if not self.goes_on(pieces) {
+					break
+				}
+				continue
+			}
+			let start := self.i
+			while self.i < len(self.src) and self.peek() != '{' and self.peek() != '}' and self.line_end() == 0 {
+				self.i += 1
+			}
+			pieces.append(Piece.Text(self.src[start..self.i]))
+		}
+		join(pieces)
+	}
+
+	// Past line ends and the indent of the line after them, when that line
+	// goes on the pattern: it begins with `{`, or is indented and begins with
+	// none of `}`, `[`, `*` and `.`. Blank lines between stay.
+	fn goes_on(mut self, pieces: mut [..]Piece) -> bool {
+		let back := self.i
+		let mut breaks := 0
+		let mut indent := 0
+		while self.line_end() > 0 {
+			self.i += self.line_end()
+			breaks += 1
+			let from := self.i
+			self.spaces()
+			indent = self.i - from
+		}
+		let c := self.peek()
+		let special := c == '}' or c == '[' or c == '*' or c == '.'
+		if self.i >= len(self.src) or (c != '{' and (indent == 0 or special)) {
+			self.i = back
+			return false
+		}
+		for _ in 0..breaks {
+			pieces.append(Piece.Break)
+		}
+		pieces.append(Piece.Indent(indent))
+		true
+	}
+
+	// A placeable from its `{` to its `}`: an expression, or a select.
+	fn placeable(mut self) -> Wrong!Expr {
+		self.i += 1
+		self.deep += 1
+		if self.deep > DEEPEST {
+			return Wrong.At("placeables more than {DEEPEST} deep")
+		}
+		self.blank()
+		let nested := self.peek() == '{'
+		let mut e := try self.inline()
+		self.blank()
+		if self.peek() == '-' and self.peek(k: 1) == '>' {
+			self.i += 2
+			try may_select(e, nested)
+			e = try self.variants(e)
+			self.blank()
+		} else if is_term_attribute(e) {
+			return Wrong.At("an attribute of a term can only be selected by")
+		}
+		if self.peek() != '}' {
+			return Wrong.At("expected \}")
+		}
+		self.i += 1
+		self.deep -= 1
+		e
+	}
+
+	// A select's variants after `->`, each on a line of its own: exactly
+	// one default, `*[…]`.
+	fn variants(mut self, on: Expr) -> Wrong!Expr {
+		let mut vs: [..]Variant
+		let mut default := -1
+		self.spaces()
+		while true {
+			if self.line_end() == 0 {
+				return Wrong.At(if self.peek() == '}' { "expected a line break before \}" } else { "expected a line break before a variant" })
+			}
+			self.blank()
+			let star := self.peek() == '*'
+			if star {
+				self.i += 1
+			}
+			if self.peek() != '[' {
+				if star {
+					return Wrong.At("expected [ after *")
+				}
+				break
+			}
+			if star and default >= 0 {
+				return Wrong.At("more than one default variant")
+			}
+			if star {
+				default = len(vs)
+			}
+			vs.append(try self.variant())
+		}
+		if len(vs) == 0 {
+			return Wrong.At("a select has no variants")
+		}
+		if default < 0 {
+			return Wrong.At("a select has no default variant (*[…])")
+		}
+		Expr.Select([on.clone()], vs, default)
+	}
+
+	fn variant(mut self) -> Wrong!Variant {
+		self.i += 1
+		self.blank()
+		let number := self.at_number()
+		let key := if number { try self.number_text() } else { try self.ident() }
+		self.blank()
+		if self.peek() != ']' {
+			return Wrong.At("expected ] after [{key}")
+		}
+		self.i += 1
+		self.spaces()
+		let value := try self.pattern()
+		if len(value) == 0 {
+			return Wrong.At("the variant [{key}] has no value")
+		}
+		Variant{key: key, number: number, value: value}
+	}
+
+	fn at_number(self) -> bool {
+		is_digit(self.peek()) or (self.peek() == '-' and is_digit(self.peek(k: 1)))
+	}
+
+	// A number's text: `-`, digits, and `.` with digits.
+	fn number_text(mut self) -> Wrong!str {
+		let start := self.i
+		self.i += 1
+		while is_digit(self.peek()) {
+			self.i += 1
+		}
+		if self.peek() == '.' {
+			self.i += 1
+			if not is_digit(self.peek()) {
+				return Wrong.At("expected a digit after {self.src[start..self.i]}")
+			}
+			while is_digit(self.peek()) {
+				self.i += 1
+			}
+		}
+		self.src[start..self.i]
+	}
+
+	// An inline expression: a literal, a variable, a message, a term, a
+	// call, a nested placeable.
+	fn inline(mut self) -> Wrong!Expr {
+		let c := self.peek()
+		if c == '"' {
+			return self.string()
+		}
+		if self.at_number() {
+			let t := try self.number_text()
+			let n := t.parse_float() else { return Wrong.At("not a number: {t}") }
+			return Expr.Num(n, t)
+		}
+		if c == '$' {
+			self.i += 1
+			return Expr.Var(try self.ident())
+		}
+		if c == '{' {
+			return self.placeable()
+		}
+		if c == '-' {
+			self.i += 1
+			let id := "-{try self.ident()}"
+			let attr := try self.attr()
+			let _, named := try self.call_args()
+			return Expr.Term(id, attr, named)
+		}
+		let id := try self.ident()
+		if self.at_args() {
+			if id.upper() != id {
+				return Wrong.At("a function's name is in capitals: {id}")
+			}
+			let pos, named := try self.call_args()
+			return Expr.Call(id, pos, named)
+		}
+		Expr.Msg(id, try self.attr())
+	}
+
+	// `.name` after a reference, "" when none.
+	fn attr(mut self) -> Wrong!str {
+		if self.peek() != '.' {
+			return ""
+		}
+		self.i += 1
+		self.ident()
+	}
+
+	// Whether arguments come here, after blanks or at once.
+	fn at_args(self) -> bool {
+		let mut k := 0
+		while self.peek(k: k) == ' ' or self.peek(k: k) == '\n' or (self.peek(k: k) == '\r' and self.peek(k: k + 1) == '\n') {
+			k += 1
+		}
+		self.peek(k: k) == '('
+	}
+
+	// The arguments after a name, none when there is no `(`: positional
+	// ones, then `name: literal`s, no name twice.
+	fn call_args(mut self) -> Wrong!([..]Expr, [..]Named) {
+		let mut pos: [..]Expr
+		let mut named: [..]Named
+		if not self.at_args() {
+			return (pos, named)
+		}
+		self.blank()
+		self.i += 1
+		while true {
+			self.blank()
+			if self.peek() == ')' {
+				self.i += 1
+				return (pos, named)
+			}
+			let e := try self.inline()
+			self.blank()
+			if self.peek() == ':' {
+				self.i += 1
+				self.blank()
+				named.append(try self.named(e, named))
+			} else if len(named) > 0 {
+				return Wrong.At("an argument without a name after one with a name")
+			} else {
+				if is_term_attribute(e) {
+					return Wrong.At("an attribute of a term can only be selected by")
+				}
+				pos.append(e)
+			}
+			self.blank()
+			if self.peek() == ',' {
+				self.i += 1
+			} else if self.peek() != ')' {
+				return Wrong.At("expected , or ) in a call")
+			}
+		}
+		(pos, named)
+	}
+
+	// The literal of the argument named by `e`, `before` it the others.
+	fn named(mut self, e: Expr, before: []Named) -> Wrong!Named {
+		let mut name := ""
+		if let Msg(id, attr) := e {
+			name = if attr == "" { id } else { "" }
+		}
+		if name == "" {
+			return Wrong.At("expected a name before :")
+		}
+		for n in before {
+			if n.name == name {
+				return Wrong.At("the argument {name} is there twice")
+			}
+		}
+		if self.peek() != '"' and not self.at_number() {
+			return Wrong.At("the argument {name} is not a string or a number")
+		}
+		Named{name: name, value: [try self.inline()]}
+	}
+
+	// A string literal from its `"`: `\"`, `\\`, `\uXXXX`, `\UXXXXXX`.
+	fn string(mut self) -> Wrong!Expr {
+		self.i += 1
+		let mut out := std.fmt.Builder.new()
+		let mut start := self.i
+		while true {
+			if self.i >= len(self.src) or self.line_end() > 0 {
+				return Wrong.At("a string is not closed")
+			}
+			let c := self.peek()
+			if c != '"' and c != '\\' {
+				self.i += 1
+				continue
+			}
+			out.write(self.src[start..self.i])
+			self.i += 1
+			if c == '"' {
+				return Expr.Str(out.done())
+			}
+			let k := self.peek()
+			self.i += 1
+			if k == '"' or k == '\\' {
+				out.write_byte(k)
+			} else if k == 'u' or k == 'U' {
+				out.write_char(try self.code_point(if k == 'u' { 4 } else { 6 }))
+			} else {
+				return Wrong.At("an unknown escape in a string")
+			}
+			start = self.i
+		}
+		Expr.Str(out.done())
+	}
+
+	// The character of the next `n` hexadecimal digits; U+FFFD when their
+	// number is no character's.
+	fn code_point(mut self, n: i64) -> Wrong!char {
+		let mut code: u32 = 0
+		for _ in 0..n {
+			let c := self.peek()
+			let d := if is_digit(c) { c - '0' } else if c >= 'a' and c <= 'f' { c - 'a' + 10 } else if c >= 'A' and c <= 'F' { c - 'A' + 10 } else {
+				return Wrong.At("expected {n} hexadecimal digits in a string's escape")
+			}
+			code = code * 16 + d as u32
+			self.i += 1
+		}
+		if code > 0x10FFFF or (code >= 0xD800 and code <= 0xDFFF) { '\u{FFFD}' } else { code as char }
+	}
+}
+
+fn is_alpha(c: u8) -> bool {
+	@inline(true)
+	(c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z')
+}
+
+fn is_digit(c: u8) -> bool {
+	@inline(true)
+	c >= '0' and c <= '9'
+}
+
+fn is_term_attribute(e: Expr) -> bool {
+	match e {
+		Term(_, attr, _) => attr != ""
+		_ => false
+	}
+}
+
+// Whether `e` may stand before `->`; `nested`: it was in `{ }` of its own.
+fn may_select(e: Expr, nested: bool) -> Wrong! {
+	if nested {
+		return Wrong.At("a placeable cannot be selected by")
+	}
+	match e {
+		Msg(id, _) => return Wrong.At("the message {id} cannot be selected by")
+		Term(id, attr, _) => {
+			if attr == "" {
+				return Wrong.At("the term {id} cannot be selected by, only an attribute of it")
+			}
+		}
+		_ => {}
+	}
+}
+
+// A pattern's pieces made its expressions: the common indent of its
+// lines taken away, the line breaks text, the spaces at the
+// pattern's end gone, next texts joined.
+fn join(pieces: [..]Piece) -> [..]Expr {
+	let mut least := -1
+	for p in pieces {
+		if let Indent(n) := p {
+			if least < 0 or n < least {
+				least = n
+			}
+		}
+	}
+	let mut out: [..]Expr
+	let mut text := std.fmt.Builder.new()
+	// Whether anything was put before: a pattern that begins on the next
+	// line has no break first.
+	let mut any := false
+	for p in pieces {
+		match p {
+			Text(s) => {
+				text.write(s)
+				any = true
+			}
+			Indent(n) => text.write(" ".repeat(n - least))
+			Break => {
+				if any {
+					text.write_byte('\n')
+				}
+			}
+			Place(e) => {
+				if text.len() > 0 {
+					out.append(Expr.Text(text.done()))
+					text = std.fmt.Builder.new()
+				}
+				out.append(e)
+				any = true
+			}
+		}
+	}
+	let last := text.done().trim_end_chars(" ")
+	if last != "" {
+		out.append(Expr.Text(last))
+	}
+	out
+}
+
+// --- Tests ---------------------------------------------------------------------------
+
+// `s` with its line ends and tabs written `\n`, `\r`, `\t`.
+fn escaped(s: str) -> str {
+	s.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+}
+
+// The text of a pattern of texts and string literals; none for others.
+fn plain(p: []Expr) -> ?str {
+	let mut out := ""
+	for e in p {
+		match e {
+			Text(s) => out = "{out}{s}"
+			Str(s) => out = "{out}{s}"
+			_ => return none
+		}
+	}
+	out
+}
+
+// What is in `r`, as `testdata/spec/expected.txt` has it.
+fn described(name: str, r: Resource) -> str {
+	let mut out := "file\t{name}\t{len(r.errors)}\n"
+	for e in r.entries {
+		out = "{out}entry\t{e.id}\t{len(e.attrs)}\n"
+		if e.has_value {
+			if let t := plain(e.value) {
+				out = "{out}text\t\t{escaped(t)}\n"
+			}
+		}
+		for a in e.attrs {
+			if let t := plain(a.value) {
+				out = "{out}text\t{a.name}\t{escaped(t)}\n"
+			}
+		}
+	}
+	out
+}
+
+test "the specification's own files: entries, junk and texts" {
+	let want := str.from_utf8(@embed("testdata/spec/expected.txt")) else ""
+	let mut got := ""
+	for line in want.lines() {
+		let f := line.split("\t")
+		if f[0] == "file" {
+			let raw := try std.fs.read_file("testdata/spec/{f[1]}.ftl")
+			got = "{got}{described(f[1], parse(str.from_utf8(raw) else ""))}"
+		}
+	}
+	let a, b := got.split("\n"), want.split("\n")
+	for i in 0..len(b) {
+		assert(a[i] == b[i])
+	}
+}
+
+// The one mistake of `text`.
+fn wrong(text: str) -> str {
+	let r := parse(text)
+	if len(r.errors) == 1 { r.errors[0] } else { "{len(r.errors)} mistakes" }
+}
+
+test "escapes: no character's number, a digit missing" {
+	assert(plain(parse("a = \{ \"\\uD800\\U110000\\U01F600\" \}").entries[0].value) == "\u{FFFD}\u{FFFD}\u{1F600}")
+	assert(wrong("a = \{ \"\\u000é\" \}") == "line 1: expected 4 hexadecimal digits in a string's escape")
+	assert(wrong("a = \{ \"\\n\" \}") == "line 1: an unknown escape in a string")
+}
+
+test "placeables too deep, many mistakes" {
+	assert(len(parse("a = {"\{".repeat(100)}1{"\}".repeat(100)}").entries) == 1)
+	assert(wrong("a = {"\{".repeat(200000)}") == "line 1: placeables more than 100 deep")
+	let r := parse("ok = 1\n1 bad\n".repeat(20000))
+	assert(len(r.errors) == 20000 and r.errors[19999].starts_with("line 40000: "))
+}
+
+test "what the specification calls not valid" {
+	assert(wrong("a = \{ b ->\n *[o] x\n \}") == "line 1: the message b cannot be selected by")
+	assert(wrong("a = \{ -b ->\n *[o] x\n \}").ends_with("only an attribute of it"))
+	assert(wrong("a = \{ -b.c \}") == "line 1: an attribute of a term can only be selected by")
+	assert(wrong("a = \{ F(x: 1, 2) \}") == "line 1: an argument without a name after one with a name")
+	assert(wrong("a = \{ F(x: 1, x: 2) \}") == "line 1: the argument x is there twice")
+	assert(wrong("a = \{ F(x: $y) \}") == "line 1: the argument x is not a string or a number")
+	assert(wrong("a = \{ f() \}") == "line 1: a function's name is in capitals: f")
+	assert(wrong("#a comment") == "line 1: expected a space after #")
+}

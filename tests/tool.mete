@@ -1,0 +1,132 @@
+// tool.mete — the package on files, for one who changes it. Run it from the
+// package's root:
+//
+//     mete run --release tests/tool.mete -- time FILE...
+//     mete run --release tests/tool.mete -- fuzz SEED FILE...
+//     mete run --release tests/tool.mete -- check FILE...
+//
+// `time`: how long the files take to read, and a message to format. `fuzz`:
+// pieces of the files mixed and changed, read, and every message of them
+// formatted; a panic is the mistake looked for. `check`: what is wrong in
+// each file; exit code 1 when anything is.
+
+const fluent := @import("../lib.mete")
+const std := @import("std")
+const fs := std.fs
+const math := std.math
+const os := std.os
+const time := std.time
+
+fn main() -> ! {
+	let args := os.args()
+	let what := if len(args) > 1 { args[1] } else { "" }
+	if what == "time" and len(args) > 2 {
+		try timed(args[2..])
+	} else if what == "fuzz" and len(args) > 3 {
+		try fuzz(args[2].parse_int() else 1, args[3..])
+	} else if what == "check" and len(args) > 2 {
+		try check(args[2..])
+	} else {
+		print("time FILE... | fuzz SEED FILE... | check FILE...")
+		os.exit(2)
+	}
+}
+
+// Every message of `r` formatted; how many there were.
+fn format_all(r: fluent.Resource, tag: str) -> i64 {
+	let mut b := fluent.Bundle.new(tag)
+	let _ := b.add(r, over: true)
+	let args := {"n": fluent.Arg.Num(1234.5), "name": fluent.Arg.Str("Ali"), "var": fluent.Arg.Num(1.0)}
+	let mut errors: [..]str
+	let mut count := 0
+	for e in r.entries {
+		let _ := b.format(e.id, args, errors)
+		count += 1
+		for a in e.attrs {
+			let _ := b.format(e.id, args, errors, attr: a.name)
+			count += 1
+		}
+	}
+	count
+}
+
+fn timed(names: []str) -> std.io.IoError! {
+	const ROUNDS := 200
+	let mut bytes := 0
+	let mut reading := 0
+	let mut formatting := 0
+	let mut messages := 0
+	for name in names {
+		let text := str.from_utf8(try fs.read_file(name)) else ""
+		for _ in 0..ROUNDS {
+			let t0 := time.now()
+			let r := fluent.parse(text)
+			let t1 := time.now()
+			messages += format_all(r, "en")
+			reading += t1 - t0
+			formatting += time.now() - t1
+			bytes += len(text)
+		}
+	}
+	print("{bytes} bytes read in {reading / 1000} us, {messages} messages formatted in {formatting / 1000} us")
+}
+
+fn check(names: []str) -> std.io.IoError! {
+	let mut good := true
+	for name in names {
+		for e in fluent.parse(str.from_utf8(try fs.read_file(name)) else "").errors {
+			print("{name}: {e}")
+			good = false
+		}
+	}
+	if not good {
+		os.exit(1)
+	}
+}
+
+// The next of a row of numbers that look random.
+fn next(seed: mut u64) -> u64 {
+	seed = seed ^ (seed << 13)
+	seed = seed ^ (seed >> 7)
+	seed = seed ^ (seed << 17)
+	seed
+}
+
+fn fuzz(first: i64, names: []str) -> std.io.IoError! {
+	let mut chars: [..]char
+	for name in names {
+		for c in (str.from_utf8(try fs.read_file(name)) else "") {
+			chars.append(c)
+		}
+	}
+	if len(chars) == 0 {
+		print("the files are empty")
+		os.exit(1)
+	}
+	let marks := [..]['{', '}', '[', ']', '*', '.', '"', '\\', '\n', '\r', ' ', '-', '>', '$', '(', ')', ':', ',', '=', '#', '0', 'é', '\t', '\0']
+	let mut seed := (first as u64) * 2654435761 + 88172645463325252
+	let mut entries := 0
+	let mut mistakes := 0
+	const ROUNDS := 20000
+	for round in 0..ROUNDS {
+		let mut out := std.fmt.Builder.new()
+		for _ in 0..1 + (next(seed) % 6) as i64 {
+			let from := (next(seed) % len(chars) as u64) as i64
+			let to := math.min(from + (next(seed) % 120) as i64, len(chars))
+			for c in chars[from..to] {
+				let r := next(seed) % 40
+				if r == 0 {
+					out.write_char(marks[(next(seed) % len(marks) as u64) as i64])
+				} else if r != 1 {
+					out.write_char(c)
+				}
+			}
+			out.write_byte('\n')
+		}
+		let r := fluent.parse(out.done())
+		entries += len(r.entries)
+		mistakes += len(r.errors)
+		let _ := format_all(r, fluent.intl.TAGS[round % len(fluent.intl.TAGS)])
+	}
+	print("{ROUNDS} texts, {entries} entries, {mistakes} mistakes, no panic")
+}

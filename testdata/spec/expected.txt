@@ -1,0 +1,334 @@
+file	any_char	0
+entry	control0	0
+text		abcdef
+entry	delete	0
+text		abcdef
+entry	control1	0
+text		abcdef
+file	astral	3
+entry	face-with-tears-of-joy	0
+text		😂
+entry	tetragram-for-centre	0
+text		𝌆
+entry	surrogates-in-text	0
+text		\\uD83D\\uDE02
+entry	surrogates-in-string	0
+text		��
+entry	surrogates-in-adjacent-strings	0
+text		��
+entry	emoji-in-text	0
+text		A face 😂 with tears of joy.
+entry	emoji-in-string	0
+text		A face 😂 with tears of joy.
+file	call_expressions	9
+entry	valid-func-name-01	0
+entry	valid-func-name-02	0
+entry	valid-func-name-03	0
+entry	positional-args	0
+entry	named-args	0
+entry	dense-named-args	0
+entry	mixed-args	0
+entry	sparse-inline-call	0
+entry	empty-inline-call	0
+entry	multiline-call	0
+entry	sparse-multiline-call	0
+entry	empty-multiline-call	0
+entry	unindented-arg-number	0
+entry	unindented-arg-string	0
+entry	unindented-arg-msg-ref	0
+entry	unindented-arg-term-ref	0
+entry	unindented-arg-var-ref	0
+entry	unindented-arg-call	0
+entry	unindented-named-arg	0
+entry	unindented-closing-paren	0
+entry	one-argument	0
+entry	many-arguments	0
+entry	inline-sparse-args	0
+entry	multiline-args	0
+entry	multiline-sparse-args	0
+entry	sparse-named-arg	0
+entry	unindented-colon	0
+entry	unindented-value	0
+file	callee_expressions	10
+entry	function-callee-placeable	0
+entry	term-callee-placeable	0
+entry	function-callee-selector	0
+entry	term-attr-callee-selector	0
+file	comments	3
+entry	foo	0
+text		Foo
+entry	-term	0
+text		Term
+file	cr_err_literal	1
+file	cr_err_selector	1
+file	cr_multikey	0
+entry	key01	0
+text		Value 01\rerr02 = Value 02\r\r\r### This entire file uses CR as EOL.\r
+file	cr_multilinevalue	0
+entry	key01	0
+text		\r\r    Value 03\r    Continued\r\r    and continued\r    \r    and continued\r\r    .title = Title\r\r\r### This entire file uses CR as EOL.\r
+file	crlf	2
+entry	key01	0
+text		Value 01
+entry	key02	1
+text		Value 02\nContinued\n\nand continued\n\nand continued
+text	title	Title
+file	eof_comment	0
+file	eof_empty	0
+file	eof_id	1
+file	eof_id_equals	1
+file	eof_junk	1
+file	eof_value	0
+entry	no-eol	0
+text		No EOL
+file	escaped_characters	5
+entry	text-backslash-one	0
+text		Value with \\ a backslash
+entry	text-backslash-two	0
+text		Value with \\\\ two backslashes
+entry	text-backslash-brace	0
+entry	text-backslash-u	0
+text		\\u0041
+entry	text-backslash-backslash-u	0
+text		\\\\u0041
+entry	quote-in-string	0
+text		"
+entry	backslash-in-string	0
+text		\\
+entry	string-unicode-4digits	0
+text		A
+entry	escape-unicode-4digits	0
+text		\\u0041
+entry	string-unicode-6digits	0
+text		😂
+entry	escape-unicode-6digits	0
+text		\\U01F602
+entry	string-too-many-4digits	0
+text		A00
+entry	string-too-many-6digits	0
+text		😂00
+entry	brace-open	0
+text		An opening { brace.
+entry	brace-close	0
+text		A closing } brace.
+file	junk	7
+file	leading_dots	6
+entry	key01	0
+text		.Value
+entry	key02	0
+text		…Value
+entry	key03	0
+text		.Value
+entry	key04	0
+text		.Value
+entry	key05	0
+text		Value\n.Continued
+entry	key06	0
+text		.Value\n.Continued
+entry	key07	0
+text		Value
+entry	key10	1
+text	Value	which is an attribute\nContinued
+entry	key11	0
+text		.Value = which looks like an attribute\nContinued
+entry	key12	1
+text	accesskey	A
+entry	key13	1
+text	attribute	.Value
+entry	key14	1
+text	attribute	.Value
+entry	key15	0
+entry	key19	1
+text	attribute	Value\nContinued
+entry	key20	0
+text		.Value
+file	literal_expressions	0
+entry	string-expression	0
+text		abc
+entry	number-expression	0
+entry	number-expression	0
+file	member_expressions	2
+entry	message-attribute-expression-placeable	0
+entry	term-attribute-expression-selector	0
+file	messages	5
+entry	key01	0
+text		Value
+entry	key02	1
+text		Value
+text	attr	Attribute
+entry	key02	2
+text		Value
+text	attr1	Attribute 1
+text	attr2	Attribute 2
+entry	key03	1
+text	attr	Attribute
+entry	key04	2
+text	attr1	Attribute 1
+text	attr2	Attribute 2
+entry	key05	1
+text	attr1	Attribute 1
+entry	no-whitespace	1
+text		Value
+text	attr1	Attribute 1
+entry	extra-whitespace	1
+text		Value
+text	attr1	Attribute 1
+entry	key06	0
+text		
+entry	KEY09	0
+text		Value 09
+entry	key-10	0
+text		Value 10
+entry	key_11	0
+text		Value 11
+entry	key-12-	0
+text		Value 12
+entry	key_13_	0
+text		Value 13
+file	mixed_entries	2
+entry	-brand-name	0
+text		Aurora
+entry	key01	1
+text	attr	Attribute
+entry	key02	0
+text		Value
+entry	key03	0
+text		Value 03
+entry	key04	0
+text		Value 04
+file	multiline_values	0
+entry	key01	0
+text		A multiline value\ncontinued on the next line\n\nand also down here.
+entry	key02	0
+text		A multiline value starting\non a new line.
+entry	key03	1
+text	attr	A multiline attribute value\ncontinued on the next line\n\nand also down here.
+entry	key04	1
+text	attr	A multiline attribute value\nstaring on a new line
+entry	key05	0
+text		A multiline value with non-standard\n\n    indentation.
+entry	key06	0
+text		A multiline value with placeables\nat the beginning and the end\nof lines.
+entry	key07	0
+text		A multiline value starting and ending with a placeable
+entry	key08	0
+text		Leading and trailing whitespace.
+entry	key09	0
+text		zero\n   three\n  two\n one\nzero
+entry	key10	0
+text		  two\nzero\n    four
+entry	key11	0
+text		  two\nzero
+entry	key12	0
+text		.\n    four
+entry	key13	0
+text		    four\n.
+file	numbers	7
+entry	int-zero	0
+entry	int-positive	0
+entry	int-negative	0
+entry	int-negative-zero	0
+entry	int-positive-padded	0
+entry	int-negative-padded	0
+entry	int-zero-padded	0
+entry	int-negative-zero-padded	0
+entry	float-zero	0
+entry	float-positive	0
+entry	float-positive-one	0
+entry	float-positive-without-fraction	0
+entry	float-negative	0
+entry	float-negative-one	0
+entry	float-negative-zero	0
+entry	float-negative-without-fraction	0
+entry	float-positive-padded-left	0
+entry	float-positive-padded-right	0
+entry	float-positive-padded-both	0
+entry	float-negative-padded-left	0
+entry	float-negative-padded-right	0
+entry	float-negative-padded-both	0
+file	obsolete	6
+file	placeables	4
+entry	nested-placeable	0
+entry	padded-placeable	0
+entry	sparse-placeable	0
+file	reference_expressions	3
+entry	message-reference-placeable	0
+entry	term-reference-placeable	0
+entry	variable-reference-placeable	0
+entry	function-reference-placeable	0
+entry	variable-reference-selector	0
+file	select_expressions	6
+entry	new-messages	0
+entry	valid-selector-term-attribute	0
+entry	empty-variant	0
+entry	reduced-whitespace	0
+entry	nested-select	0
+file	select_indent	2
+entry	select-1tbs-inline	0
+entry	select-1tbs-newline	0
+entry	select-1tbs-indent	0
+entry	select-allman-inline	0
+entry	select-allman-newline	0
+entry	select-allman-indent	0
+entry	select-gnu-inline	0
+entry	select-gnu-newline	0
+entry	select-gnu-indent	0
+entry	select-no-indent	0
+entry	select-no-indent-multiline	0
+entry	select-flat	0
+entry	select-flat-with-trailing-spaces	0
+file	sparse_entries	0
+entry	key01	0
+text		Value
+entry	key02	1
+text	attr	Attribute
+entry	key03	1
+text		Value\nContinued\n\n\nOver multiple\nLines
+text	attr	Attribute
+entry	key05	0
+text		Value
+entry	key06	0
+file	special_chars	3
+entry	bracket-inline	0
+text		[Value]
+entry	dot-inline	0
+text		.Value
+entry	star-inline	0
+text		*Value
+file	tab	3
+entry	key01	0
+text		\tValue 01
+entry	key04	0
+text		This line is indented by 4 spaces,
+file	term_parameters	0
+entry	-term	0
+entry	key01	0
+entry	key02	0
+entry	key03	0
+entry	key04	0
+file	terms	5
+entry	-term01	1
+text		Value
+text	attr	Attribute
+entry	-term02	0
+text		
+entry	-term08	1
+text		Value
+text	attr	Attribute
+entry	-term09	1
+text		Value
+text	attr	Attribute
+file	variables	3
+entry	key01	0
+entry	key02	0
+entry	key03	0
+entry	key04	0
+file	variant_keys	3
+entry	simple-identifier	0
+entry	identifier-surrounded-by-whitespace	0
+entry	int-number	0
+entry	float-number	0
+file	whitespace_in_value	0
+entry	key	0
+text		first line\n\n\n\n\n\n\nlast line
+file	zero_length	0

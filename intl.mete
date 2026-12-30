@@ -16,6 +16,11 @@
 
 const std := @import("std")
 const time := std.time
+const math := std.math
+
+/// The most digits after the point that a number can be asked for.
+pub const MOST := 100
+const MANY: i64 = 9223372036854775807
 
 /// A plural category (CLDR's).
 pub enum Plural {
@@ -38,8 +43,8 @@ pub enum Plural {
 		}
 	}
 
-	// Its place in a list of the six (zero first).
-	fn at(self) -> i64 {
+	/// Its place in a list of the six, 0 for zero to 5 for other.
+	pub fn at(self) -> i64 {
 		match self {
 			Zero => 0
 			One => 1
@@ -87,6 +92,8 @@ pub struct Locale {
 	pub decimal: str = "."
 	pub group: str = ","
 	pub digits: [..]str = [..][]
+	/// What is before a negative number.
+	pub minus: str = "-"
 	/// The months as a title (standalone), in a date (format), short.
 	pub months: [..]str
 	pub months_in_date: [..]str
@@ -105,6 +112,8 @@ pub struct Locale {
 	pub dates: [..]str
 	pub times: [..]str
 	pub joined: str = "\{1\}, \{0\}"
+	/// The same after a date in style Full or Long.
+	pub joined_long: str = "\{1\}, \{0\}"
 	/// Yesterday, today, tomorrow.
 	pub days_near: [..]str
 	/// This moment.
@@ -112,32 +121,44 @@ pub struct Locale {
 	// Each unit's words, Unit's order.
 	units: [..]UnitWords
 
-	/// The plural category of `n` (CLDR's cardinal rules).
-	pub fn plural(self, n: f64) -> Plural {
-		plural_of(self.tag, n)
+	/// The plural category of `n` (CLDR's cardinal rules) as `number` writes
+	/// it with `min` and `max`: in English "1" is one, "1.0" is other.
+	pub fn plural(self, n: f64, min: i64 = 0, max: i64 = 3) -> Plural {
+		if not is_finite(n) {
+			return Plural.Other
+		}
+		let whole, frac := digits_of(if n < 0.0 { -n } else { n }, min, max)
+		plural_of(self.tag, whole, frac)
 	}
 
 	/// `n` written with its separators and digits: at least `min` and at
 	/// most `max` digits after the point (rounded), grouped by thousands
-	/// unless `grouping` is false.
+	/// unless `grouping` is false. `min` and `max` are 0 to 100; `max` less
+	/// than `min` is `min`. Not a number is "NaN", the infinities "∞".
 	pub fn number(self, n: f64, min: i64 = 0, max: i64 = 3, grouping: bool = true) -> str {
-		let neg := n < 0.0
-		let whole, frac := digits_of(if neg { -n } else { n }, min, max)
-		let mut out := ""
+		if not is_finite(n) {
+			return if n > 0.0 { "∞" } else if n < 0.0 { "{self.minus}∞" } else { "NaN" }
+		}
+		let whole, frac := digits_of(if n < 0.0 { -n } else { n }, min, max)
+		let mut out := std.fmt.Builder.new()
+		// (What rounds to nothing has no sign.)
+		if n < 0.0 and (whole != "0" or frac.trim_chars("0") != "") {
+			out.write(self.minus)
+		}
 		let count := len(whole)
 		for i in 0..count {
 			if grouping and i > 0 and (count - i) % 3 == 0 {
-				out = "{out}{self.group}"
+				out.write(self.group)
 			}
-			out = "{out}{self.digit(whole[i..i + 1])}"
+			out.write(self.digit(whole[i..i + 1]))
 		}
 		if frac != "" {
-			out = "{out}{self.decimal}"
+			out.write(self.decimal)
 			for i in 0..len(frac) {
-				out = "{out}{self.digit(frac[i..i + 1])}"
+				out.write(self.digit(frac[i..i + 1]))
 			}
 		}
-		if neg and out != self.digit("0") { "-{out}" } else { out }
+		out.done()
 	}
 
 	// Digit `d` ("0" to "9") in the language's digits.
@@ -175,7 +196,8 @@ pub struct Locale {
 		if c == "" {
 			return d
 		}
-		self.joined.replace("\{1\}", d).replace("\{0\}", c)
+		let p := if date == Style.Full or date == Style.Long { self.joined_long } else { self.joined }
+		p.replace("\{1\}", d).replace("\{0\}", c)
 	}
 
 	/// `n` units from now: "in 3 days" (n > 0), "3 days ago" (n < 0);
@@ -187,12 +209,12 @@ pub struct Locale {
 		}
 		let w := self.units[unit_at(unit)].clone()
 		let forms := if n < 0 { w.past } else { w.future }
-		let k := if n < 0 { -n } else { n }
-		let mut p := forms[self.plural(k as f64).at()]
+		let k := if n < 0 { -(n as f64) } else { n as f64 }
+		let mut p := forms[self.plural(k).at()]
 		if p == "" {
 			p = forms[5]
 		}
-		p.replace("\{0\}", self.number(k as f64))
+		p.replace("\{0\}", self.number(k))
 	}
 
 	/// The words of `unit` in the future and in the past, `{0}` its number,
@@ -205,7 +227,8 @@ pub struct Locale {
 	/// The words of `seconds` from now in the largest unit that fits
 	/// ("in 2 hours", "5 minutes ago", "yesterday").
 	pub fn ago(self, seconds: i64) -> str {
-		let a := if seconds < 0 { -seconds } else { seconds }
+		// (The least number has no positive one.)
+		let a := if seconds < 0 { -math.max(seconds, -MANY) } else { seconds }
 		let sign := if seconds < 0 { -1 } else { 1 }
 		if a < 60 {
 			return self.relative(sign * a, Unit.Second)
@@ -339,47 +362,82 @@ fn weekday_at(w: time.Weekday) -> i64 {
 	}
 }
 
-// The digits of `n` (not negative) before and after the point: at most
-// `max` after it, rounded half away from zero, their trailing zeros gone
-// down to `min`.
-fn digits_of(n: f64, min: i64, max: i64) -> (str, str) {
-	let mut scale := 1.0
-	for _ in 0..max {
-		scale *= 10.0
-	}
-	let all := (n * scale + 0.5) as i64
-	let whole := all / (scale as i64)
-	let mut frac := "{all % (scale as i64)}"
-	while len(frac) < max {
-		frac = "0{frac}"
-	}
-	if max == 0 {
-		frac = ""
-	}
-	let zero: u8 = '0'
-	while len(frac) > min and frac.bytes()[len(frac) - 1] == zero {
-		frac = frac[0..len(frac) - 1]
-	}
-	("{whole}", frac)
+fn is_finite(n: f64) -> bool {
+	n - n == 0.0
 }
 
-// The CLDR cardinal rule of language `tag` for `n`: i its integer part,
-// v how many digits it has after the point.
-fn plural_of(tag: str, n: f64) -> Plural {
-	let a := if n < 0.0 { -n } else { n }
-	let i := a as i64
-	let whole := (i as f64) == a
+// The digits of `n` (finite, not negative) before and after the point: at
+// most `max` after it, trailing zeros gone down to `min`. What is rounded is
+// the shortest text of the number, half away from zero, as Intl does: 1.005
+// is 1.01.
+fn digits_of(n: f64, min: i64, max: i64) -> (str, str) {
+	let least := math.clamp(min, 0, MOST)
+	let most := math.clamp(max, least, MOST)
+	let all, point := shortest(n)
+	// All that is kept, as digits; the whole part has one at least.
+	let mut kept: [..]u8
+	let from := math.min(point - 1, 0)
+	let end := point + most
+	for i in from..end {
+		kept.append(if i >= 0 and i < len(all) { all[i] } else { '0' })
+	}
+	if end >= 0 and end < len(all) and all[end] >= '5' {
+		// One more in the last place, and in those before it while they are 9.
+		let mut i := len(kept) - 1
+		while i >= 0 and kept[i] == '9' {
+			kept[i] = '0'
+			i -= 1
+		}
+		if i >= 0 {
+			kept[i] = kept[i] + 1
+		} else {
+			kept.insert(0, '1')
+		}
+	}
+	let whole := len(kept) - most
+	let mut used := len(kept)
+	while used > whole + least and kept[used - 1] == '0' {
+		used -= 1
+	}
+	(str.from_utf8(kept[..whole]) else "0", str.from_utf8(kept[whole..used]) else "")
+}
+
+// The digits of the shortest text that is `n`, and how many of them are
+// before the point (below 0: zeros after it first).
+fn shortest(n: f64) -> ([..]u8, i64) {
+	let text := "{n}"
+	let e := text.find("e") else len(text)
+	let power := if e < len(text) { text[e + 1..].parse_int() else 0 } else { 0 }
+	let mut all: [..]u8
+	let mut point := -1
+	for c in text[..e].bytes() {
+		if c == '.' {
+			point = len(all)
+		} else {
+			all.append(c)
+		}
+	}
+	let before := if point < 0 { len(all) } else { point }
+	(all, before + power)
+}
+
+// The CLDR cardinal rule of language `tag` for the number with the digits
+// `whole` before the point and `frac` after it.
+fn plural_of(tag: str, whole: str, frac: str) -> Plural {
+	// By value (1.0 is 1), and by what is seen (1.0 is not).
+	let even := frac.trim_chars("0") == ""
+	let one := whole == "1"
+	// The last two digits say enough.
+	let m100 := whole[math.max(len(whole) - 2, 0)..].parse_int() else 0
 	match tag {
-		"uz" => if a == 1.0 { Plural.One } else { Plural.Other }
-		"tr" => if a == 1.0 { Plural.One } else { Plural.Other }
+		"uz", "tr" => if one and even { Plural.One } else { Plural.Other }
 		"ar" => {
-			if not whole {
+			if not even {
 				return Plural.Other
 			}
-			let m100 := i % 100
-			if i == 0 { Plural.Zero } else if i == 1 { Plural.One } else if i == 2 { Plural.Two } else if m100 >= 3 and m100 <= 10 { Plural.Few } else if m100 >= 11 { Plural.Many } else { Plural.Other }
+			if whole == "0" { Plural.Zero } else if one { Plural.One } else if whole == "2" { Plural.Two } else if m100 >= 3 and m100 <= 10 { Plural.Few } else if m100 >= 11 { Plural.Many } else { Plural.Other }
 		}
-		_ => if i == 1 and whole { Plural.One } else { Plural.Other }
+		_ => if one and frac == "" { Plural.One } else { Plural.Other }
 	}
 }
 
@@ -431,6 +489,7 @@ fn en() -> Locale {
 		first_day: time.Weekday.Sunday,
 		dates: [..]["EEEE, MMMM d, y", "MMMM d, y", "MMM d, y", "M/d/yy"],
 		times: [..]["h:mm:ss a", "h:mm a"],
+		joined_long: "\{1\} at \{0\}",
 		now: "now",
 		days_near: [..]["yesterday", "today", "tomorrow"],
 		units: [..][
@@ -489,6 +548,8 @@ fn tr() -> Locale {
 		pm: "ÖS",
 		dates: [..]["d MMMM y EEEE", "d MMMM y", "d MMM y", "d.MM.y"],
 		times: [..]["HH:mm:ss", "HH:mm"],
+		joined: "\{1\} \{0\}",
+		joined_long: "\{1\} \{0\}",
 		now: "şimdi",
 		days_near: [..]["dün", "bugün", "yarın"],
 		units: [..][
@@ -516,6 +577,7 @@ fn de() -> Locale {
 		days_min: [..]["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
 		dates: [..]["EEEE, d. MMMM y", "d. MMMM y", "dd.MM.y", "dd.MM.yy"],
 		times: [..]["HH:mm:ss", "HH:mm"],
+		joined_long: "\{1\} um \{0\}",
 		now: "jetzt",
 		days_near: [..]["gestern", "heute", "morgen"],
 		units: [..][
@@ -563,6 +625,8 @@ fn ar() -> Locale {
 		dates: [..]["EEEE، d MMMM y", "d MMMM y", "dd‏/MM‏/y", "d‏/M‏/y"],
 		times: [..]["h:mm:ss a", "h:mm a"],
 		joined: "\{1\}، \{0\}",
+		joined_long: "\{1\} في \{0\}",
+		minus: "\u{61C}-",
 		now: "الآن",
 		days_near: [..]["أمس", "اليوم", "غدًا"],
 		units: [..][
@@ -615,4 +679,33 @@ test "relative times: words near, plurals, both ways" {
 	assert(locale("uz").relative(-2, Unit.Week) == "2 hafta oldin" and locale("de").relative(3, Unit.Day) == "in 3 Tagen" and locale("tr").relative(1, Unit.Month) == "1 ay sonra")
 	assert(locale("ar").relative(2, Unit.Day) == "خلال يومين" and locale("ar").relative(-5, Unit.Day) == "قبل ٥ أيام")
 	assert(en.ago(-90) == "1 minute ago" and en.ago(7200) == "in 2 hours" and en.ago(-86400) == "yesterday" and en.ago(-40 * 86400) == "1 month ago")
+}
+
+test "what Intl of Node (CLDR 48) writes" {
+	for line in (str.from_utf8(@embed("testdata/intl.txt")) else "").lines() {
+		let f := line.split("|")
+		let l := locale(f[1])
+		let n := f[2].parse_float() else 0.0
+		let a := f[3].parse_int() else 0
+		let b := f[4].parse_int() else 0
+		let got := match f[0] {
+			"number" => l.number(n, min: a, max: b)
+			"plural" => l.plural(n, min: a, max: b).name()
+			"relative" => l.relative(n as i64, [Unit.Second, Unit.Minute, Unit.Hour, Unit.Day, Unit.Week, Unit.Month, Unit.Year][a], numeric: true)
+			"date" => {
+				let t := time.DateTime.new(2026, n as i64, 4, 15, 7, 9) else panic("a time")
+				l.date_time(t, date: [Style.Full, Style.Long, Style.Medium, Style.Short][a], clock: [Style.None, Style.Medium, Style.Short][b])
+			}
+			_ => ""
+		}
+		assert("{line}: {got}" == "{line}: {f[5]}")
+	}
+}
+
+test "numbers at their ends" {
+	let en := locale("en")
+	assert(en.number(1.0 / 0.0) == "∞" and en.number(-1.0 / 0.0) == "-∞" and en.number(0.0 / 0.0) == "NaN" and en.plural(0.0 / 0.0) == Plural.Other)
+	assert(en.number(1.5, min: -3, max: 100000) == "1.5" and en.number(1.55, min: 1, max: 0) == "1.6")
+	assert(en.relative(-9223372036854775807 - 1, Unit.Second) == "9,223,372,036,854,776,000 seconds ago")
+	assert(en.ago(-9223372036854775807 - 1).ends_with(" years ago"))
 }

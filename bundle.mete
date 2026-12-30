@@ -1,0 +1,484 @@
+// bundle.mete — messages formatted. Input: the entries that `syntax.mete`
+// read, a language, a message's id and its arguments. Output: the text, and
+// what went wrong on the way; there is always a text.
+//
+// What cannot be found is written as Fluent writes it (`{$name}`) and
+// reported. A message may refer to others; one that comes back to itself, or
+// that grows without end by the ones it refers to, is stopped.
+
+const intl := @import("intl.mete")
+const std := @import("std")
+const syntax := @import("syntax.mete")
+const time := std.time
+const math := std.math
+const Builder := std.fmt.Builder
+const Entry := syntax.Entry
+const Expr := syntax.Expr
+const Named := syntax.Named
+const Resource := syntax.Resource
+const Variant := syntax.Variant
+
+/// What a message is given: a string, a number, a date and time.
+pub enum Arg {
+	Str(s: str)
+	Num(n: f64)
+	Date(t: time.DateTime)
+}
+
+// A value while a pattern is formatted: a number keeps how it is to be
+// written; None is what could not be found, written as `{text}`.
+enum Value {
+	Str(s: str)
+	Num(n: f64, min: i64, max: i64, grouping: bool)
+	Date(t: time.DateTime, date: intl.Style, clock: intl.Style)
+	None(text: str)
+}
+
+// One message takes no more placeables than this, those of the messages it
+// refers to with it.
+const PLACES := 1000
+// Nor are messages in one another deeper than this.
+const DEPTH := 100
+
+// What a message is formatted with.
+struct Scope {
+	args: map[str]Arg
+	// Inside a term: what it was given. A term sees nothing else.
+	given: map[str]Value = {}
+	term: bool = false
+	// The messages it is in, `id` or `id.attr`.
+	inside: [..]str = []
+	places: i64 = 0
+	errors: [..]str = []
+
+	// A value that is not there, and why.
+	fn none_of(mut self, text: str, why: str) -> Value {
+		self.errors.append(why)
+		Value.None(text)
+	}
+}
+
+/// Messages and terms in one language: those of the resources added.
+pub struct Bundle {
+	/// The language it writes numbers and dates in, and counts by.
+	pub locale: intl.Locale
+	entries: [..]Entry = []
+	// Their places by id ("-brand" for a term).
+	at: map[str]i64 = {}
+
+	/// An empty bundle for language `tag`; one that `intl` has no data for
+	/// writes numbers and dates as English.
+	pub fn new(tag: str) -> Bundle {
+		Bundle{locale: intl.locale(tag)}
+	}
+
+	/// `r`'s entries added; one already there is kept (its id named in
+	/// what is returned) unless `over`.
+	pub fn add(mut self, r: Resource, over: bool = false) -> [..]str {
+		let mut wrong: [..]str
+		for e in r.entries {
+			if let i := self.at.get(e.id) {
+				if over {
+					self.entries[i] = e.clone()
+				} else {
+					wrong.append("{e.id} is there already")
+				}
+				continue
+			}
+			self.at[e.id] = len(self.entries)
+			self.entries.append(e.clone())
+		}
+		wrong
+	}
+
+	/// The ids of its messages and terms, in the order they were added.
+	pub fn ids(self) -> [..]str {
+		let mut out: [..]str
+		for e in self.entries {
+			out.append(e.id)
+		}
+		out
+	}
+
+	/// Whether it has message `id` (with a value, or attribute `attr`).
+	pub fn has(self, id: str, attr: str = "") -> bool {
+		let i := self.at.get(id) else { return false }
+		if attr == "" {
+			return self.entries[i].has_value
+		}
+		for a in self.entries[i].attrs {
+			if a.name == attr {
+				return true
+			}
+		}
+		false
+	}
+
+	/// Message `id` (its attribute `attr`) formatted with `args`; what
+	/// went wrong added to `errors`. A message missing is `{id}`.
+	pub fn format(self, id: str, args: map[str]Arg, errors: mut [..]str, attr: str = "") -> str {
+		let mut s := Scope{args: args.clone()}
+		let v := self.message(id, attr, s)
+		errors.append_all(s.errors)
+		self.written(v)
+	}
+
+	// Message (or term) `id`'s value or attribute `attr`.
+	fn message(self, id: str, attr: str, s: mut Scope) -> Value {
+		let shown := if attr == "" { id } else { "{id}.{attr}" }
+		let i := self.at.get(id) else { return s.none_of(shown, "no message {shown}") }
+		if s.inside.contains(shown) {
+			return s.none_of("???", "{shown} refers to itself")
+		}
+		if len(s.inside) >= DEPTH {
+			return s.none_of("???", "messages refer to each other more than {DEPTH} deep")
+		}
+		s.inside.append(shown)
+		let v := self.value_of(i, attr, shown, s)
+		let _ := s.inside.pop()
+		v
+	}
+
+	fn value_of(self, i: i64, attr: str, shown: str, s: mut Scope) -> Value {
+		if attr == "" {
+			if not self.entries[i].has_value {
+				return s.none_of(shown, "{shown} has no value")
+			}
+			return self.pattern(self.entries[i].value, s)
+		}
+		for a in self.entries[i].attrs {
+			if a.name == attr {
+				return self.pattern(a.value, s)
+			}
+		}
+		s.none_of(shown, "no attribute {shown}")
+	}
+
+	// A pattern formatted: one element alone keeps its value (a number to
+	// select by); more are joined into a string.
+	fn pattern(self, p: []Expr, s: mut Scope) -> Value {
+		if len(p) == 1 {
+			return self.expr(p[0], s)
+		}
+		let mut out := Builder.new()
+		for e in p {
+			if let Text(t) := e {
+				out.write(t)
+			} else {
+				out.write(self.written(self.expr(e, s)))
+			}
+		}
+		Value.Str(out.done())
+	}
+
+	// `v` in the bundle's language.
+	fn written(self, v: Value) -> str {
+		match v {
+			Str(s) => s
+			Num(n, min, max, grouping) => self.locale.number(n, min: min, max: max, grouping: grouping)
+			Date(t, date, clock) => self.locale.date_time(t, date: date, clock: clock)
+			None(text) => "\{{text}\}"
+		}
+	}
+
+	// Expression `e`'s value.
+	fn expr(self, e: Expr, s: mut Scope) -> Value {
+		if let Text(t) := e {
+			return Value.Str(t)
+		}
+		s.places += 1
+		if s.places > PLACES {
+			// (Said once.)
+			if s.places == PLACES + 1 {
+				s.errors.append("more than {PLACES} placeables in a message")
+			}
+			return Value.None("???")
+		}
+		match e {
+			Text(t) => Value.Str(t)
+			Str(t) => Value.Str(t)
+			Num(n, text) => {
+				let dot := text.find(".") else len(text) - 1
+				let min := math.min(len(text) - dot - 1, intl.MOST)
+				Value.Num(n, min, math.max(min, 3), true)
+			}
+			Var(name) => self.variable(name, s)
+			Msg(id, attr) => self.message(id, attr, s)
+			Term(id, attr, named) => {
+				let mut given: map[str]Value = {}
+				for n in named {
+					given[n.name] = self.expr(n.value[0], s)
+				}
+				let kept, was := s.given.clone(), s.term
+				s.given = given
+				s.term = true
+				let v := self.message(id, attr, s)
+				s.given = kept
+				s.term = was
+				v
+			}
+			Call(name, args, named) => self.call(name, args, named, s)
+			Select(on, variants, default) => {
+				let v := self.expr(on[0], s)
+				let mut pick := default
+				for i in 0..len(variants) {
+					if self.matches(v, variants[i]) {
+						pick = i
+						break
+					}
+				}
+				self.pattern(variants[pick].value, s)
+			}
+		}
+	}
+
+	fn variable(self, name: str, s: mut Scope) -> Value {
+		if s.term {
+			// (A term may be used without what it can be given.)
+			return s.given.get(name) else Value.None("${name}")
+		}
+		let a := s.args.get(name) else { return s.none_of("${name}", "no variable ${name}") }
+		match a {
+			Str(t) => Value.Str(t)
+			Num(n) => Value.Num(n, 0, 3, true)
+			Date(t) => Value.Date(t, intl.Style.Medium, intl.Style.None)
+		}
+	}
+
+	// Whether value `v` selects variant `w`: the same string, the same
+	// number, or the plural category of the number as it is written.
+	fn matches(self, v: Value, w: Variant) -> bool {
+		match v {
+			Str(s) => not w.number and s == w.key
+			Num(n, min, max, _) => {
+				if w.number {
+					let k := w.key.parse_float() else { return false }
+					return k == n
+				}
+				self.locale.plural(n, min: min, max: max).name() == w.key
+			}
+			_ => false
+		}
+	}
+
+	// A function's value.
+	fn call(self, name: str, args: []Expr, named: []Named, s: mut Scope) -> Value {
+		if name != "NUMBER" and name != "DATETIME" {
+			return s.none_of("{name}()", "no function {name}()")
+		}
+		if len(args) != 1 {
+			return s.none_of("{name}()", "{name}() takes one argument")
+		}
+		let v := self.expr(args[0], s)
+		if let None(text) := v {
+			// (Why is said already.)
+			return Value.None("{name}({text})")
+		}
+		if name == "NUMBER" { number_of(v, named, s) } else { date_of(v, named, s) }
+	}
+}
+
+// NUMBER(x, minimumFractionDigits:, maximumFractionDigits:, useGrouping:).
+fn number_of(v: Value, named: []Named, s: mut Scope) -> Value {
+	let mut x := 0.0
+	let mut min := 0
+	let mut max := 3
+	let mut grouping := true
+	match v {
+		Num(n, least, most, groups) => {
+			x = n
+			min = least
+			max = most
+			grouping = groups
+		}
+		Str(t) => x = t.parse_float() else { return s.none_of("NUMBER()", "NUMBER() of \"{t}\"") }
+		_ => return s.none_of("NUMBER()", "NUMBER() of something not a number")
+	}
+	let mut most_said := false
+	for n in named {
+		match n.name {
+			"minimumFractionDigits" => min = digits_of(n, min, s)
+			"maximumFractionDigits" => {
+				max = digits_of(n, max, s)
+				most_said = true
+			}
+			"useGrouping" => grouping = option(n) != "false"
+			_ => s.errors.append("NUMBER() has no option {n.name}")
+		}
+	}
+	// (One of the two alone moves the other; of both the least wins.)
+	if min > max {
+		if most_said and not has(named, "minimumFractionDigits") {
+			min = max
+		} else {
+			max = min
+		}
+	}
+	Value.Num(x, min, max, grouping)
+}
+
+// DATETIME(t, dateStyle:, timeStyle:).
+fn date_of(v: Value, named: []Named, s: mut Scope) -> Value {
+	let mut t := time.DateTime.from_unix(0, 0)
+	let mut date := intl.Style.None
+	let mut clock := intl.Style.None
+	match v {
+		Date(when, d, c) => {
+			t = when
+			if len(named) == 0 {
+				return Value.Date(when, d, c)
+			}
+		}
+		_ => return s.none_of("DATETIME()", "DATETIME() of something not a date")
+	}
+	for n in named {
+		match n.name {
+			"dateStyle" => date = style_of(n, s)
+			"timeStyle" => clock = style_of(n, s)
+			_ => s.errors.append("DATETIME() has no option {n.name}")
+		}
+	}
+	// Neither named: the date alone.
+	if date == intl.Style.None and clock == intl.Style.None {
+		date = intl.Style.Medium
+	}
+	Value.Date(t, date, clock)
+}
+
+fn has(named: []Named, name: str) -> bool {
+	for n in named {
+		if n.name == name {
+			return true
+		}
+	}
+	false
+}
+
+// An option's literal, as it is written.
+fn option(n: Named) -> str {
+	match n.value[0] {
+		Str(t) => t
+		Num(_, t) => t
+		_ => ""
+	}
+}
+
+// An option that is a number of digits; `else_` when it is none.
+fn digits_of(n: Named, else_: i64, s: mut Scope) -> i64 {
+	let d := option(n).parse_int() else -1
+	if d < 0 or d > intl.MOST {
+		s.errors.append("{n.name} is 0 to {intl.MOST}, not {option(n)}")
+		return else_
+	}
+	d
+}
+
+// A style named as Intl names it.
+fn style_of(n: Named, s: mut Scope) -> intl.Style {
+	match option(n) {
+		"full" => intl.Style.Full
+		"long" => intl.Style.Long
+		"medium" => intl.Style.Medium
+		"short" => intl.Style.Short
+		_ => {
+			s.errors.append("{n.name} is full, long, medium or short, not {option(n)}")
+			intl.Style.None
+		}
+	}
+}
+
+// --- Tests ---------------------------------------------------------------------------
+
+// The tests' bundle of `text` in language `tag`.
+fn bundle(tag: str, text: str) -> Bundle {
+	let mut b := Bundle.new(tag)
+	let r := syntax.parse(text)
+	assert(len(r.errors) == 0)
+	let _ := b.add(r)
+	b
+}
+
+// Message `id` of `b` with `args`, which must go right.
+fn said(b: Bundle, id: str, args: map[str]Arg = {}) -> str {
+	let mut errors: [..]str
+	let s := b.format(id, args, errors)
+	assert(len(errors) == 0)
+	s
+}
+
+test "messages, variables, terms, attributes, multiline patterns, literals" {
+	let b := bundle("en", str.from_utf8(@embed("testdata/basic.ftl")) else "")
+	assert(said(b, "hello", args: {"name": Arg.Str("Ali")}) == "Hello, Ali!" and said(b, "about") == "About Quill")
+	assert(b.has("save") and b.has("save", attr: "title") and not b.has("only-attr") and b.has("only-attr", attr: "label") and not b.has("nope"))
+	let mut errors: [..]str
+	assert(b.format("save", {}, errors, attr: "title") == "Save the file" and len(errors) == 0)
+	assert(said(b, "multi") == "First line\n  indented\n\nafter a blank")
+	assert(said(b, "lit") == "A\"q\" 42 1.50")
+	assert(said(b, "nest", args: {"name": Arg.Str("x")}) == "Hello, x!")
+}
+
+test "selects: plural categories, exact numbers, strings, a term's attribute, a term's arguments" {
+	let src := str.from_utf8(@embed("testdata/select.ftl")) else ""
+	let en := bundle("en", src)
+	assert(said(en, "emails", args: {"n": Arg.Num(0.0)}) == "No e-mails" and said(en, "emails", args: {"n": Arg.Num(1.0)}) == "One e-mail" and said(en, "emails", args: {"n": Arg.Num(1234.0)}) == "1,234 e-mails")
+	assert(said(en, "of") == "Of Firefoxa" and said(en, "says") == "He" and said(en, "kind", args: {"k": Arg.Str("cat")}) == "A cat" and said(en, "kind", args: {"k": Arg.Str("dog")}) == "Something")
+}
+
+test "NUMBER and DATETIME in the bundle's language" {
+	let src := str.from_utf8(@embed("testdata/functions.ftl")) else ""
+	let t := time.DateTime.new(2026, 12, 4, 15, 7, 0) else panic("time")
+	let de := bundle("de", src)
+	assert(said(de, "price", args: {"x": Arg.Num(1234.5)}) == "1.234,50" and said(de, "raw", args: {"x": Arg.Num(1234.5)}) == "1234,5")
+	assert(said(de, "when", args: {"t": Arg.Date(t)}) == "4. Dezember 2026" and said(bundle("en", src), "at", args: {"t": Arg.Date(t)}) == "12/4/26, 3:07 PM")
+}
+
+test "what is wrong: junk reported by its line and skipped; missing things written as Fluent writes them" {
+	let r := syntax.parse(str.from_utf8(@embed("testdata/junk.ftl")) else "")
+	assert(len(r.entries) == 2 and r.entries[0].id == "ok" and r.entries[1].id == "after")
+	assert(len(r.errors) == 5 and r.errors[0].starts_with("line 2:") and r.errors[1].starts_with("line 3:") and r.errors[3].contains("no default"))
+	let b := bundle("en", str.from_utf8(@embed("testdata/missing.ftl")) else "")
+	let mut errors: [..]str
+	assert(b.format("a", {}, errors) == "\{$who\} and \{missing\} and \{-gone\} and \{FOO()\}" and len(errors) == 4)
+	errors.clear()
+	assert(b.format("cycle", {}, errors) == "\{???\}" and errors == ["cycle refers to itself"])
+	errors.clear()
+	assert(b.format("nope", {}, errors) == "\{nope\}" and len(errors) == 1)
+	let mut again := Bundle.new("en")
+	assert(len(again.add(syntax.parse("x = 1\n"))) == 0 and len(again.add(syntax.parse("x = 2\n"))) == 1 and len(again.add(syntax.parse("x = 3\n"), over: true)) == 0 and said(again, "x") == "3")
+}
+
+test "a number selects by how it is written" {
+	let b := bundle("en", "a = \{ NUMBER($n, minimumFractionDigits: 1) ->\n [one] one\n *[other] more\n \}\nb = \{ $n ->\n [1] exactly\n [one] one\n *[other] more\n \}\nc = \{ 1.0 ->\n [one] one\n *[other] more\n \}")
+	let mut errors: [..]str
+	let one := {"n": Arg.Num(1.0)}
+	assert(b.format("a", one, errors) == "more" and b.format("b", one, errors) == "exactly" and b.format("c", {}, errors) == "more")
+	assert(len(errors) == 0)
+}
+
+test "messages that grow by one another stop" {
+	let mut text := "m0 = ha\n"
+	for i in 1..41 {
+		text = "{text}m{i} = \{ m{i - 1} \} \{ m{i - 1} \}\n"
+	}
+	let b := bundle("en", text)
+	let mut errors: [..]str
+	let _ := b.format("m40", {}, errors)
+	assert(errors == ["more than 1000 placeables in a message"])
+	let mut chain := "c0 = end\n"
+	for i in 1..200 {
+		chain = "{chain}c{i} = \{ c{i - 1} \}\n"
+	}
+	errors = [..][]
+	let c := bundle("en", chain)
+	assert(c.format("c99", {}, errors) == "end" and len(errors) == 0)
+	assert(c.format("c100", {}, errors) == "\{???\}" and errors == ["messages refer to each other more than 100 deep"])
+}
+
+test "options that are wrong are said, and left" {
+	let b := bundle("en", "a = \{ NUMBER($n, maximumFractionDigits: 0) \}\nb = \{ NUMBER($n, minimumFractionDigits: 500) \}\nc = \{ NUMBER($n, style: \"percent\") \}\nd = \{ DATETIME($n) \}")
+	let mut errors: [..]str
+	let n := {"n": Arg.Num(1234.5)}
+	assert(b.format("a", n, errors) == "1,235" and len(errors) == 0)
+	assert(b.format("b", n, errors) == "1,234.5" and b.format("c", n, errors) == "1,234.5" and b.format("d", n, errors) == "\{DATETIME()\}")
+	assert(errors == ["minimumFractionDigits is 0 to 100, not 500", "NUMBER() has no option style", "DATETIME() of something not a date"])
+}

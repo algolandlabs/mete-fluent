@@ -1,0 +1,3 @@
+testdata/spec/*.ftl -text
+testdata/spec/expected.txt -text
+testdata/intl.txt -text

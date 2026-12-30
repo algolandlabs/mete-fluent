@@ -16,7 +16,7 @@ const intl := @import("fluent").intl
 fn main() {
 	print(intl.language_of("tr-TR"))            // tr
 	print(intl.language_of("uz_UZ.UTF-8"))      // uz
-	print(intl.TAGS)                            // ["en", "uz", "tr", "de", "ar"]
+	print(intl.TAGS)                            // ["en", "uz", "tr", "kk", "ky", "az", "tk", "kaa", "de", "ar"]
 }
 ```
 

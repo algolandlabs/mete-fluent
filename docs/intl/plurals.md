@@ -15,7 +15,7 @@ word that stands in a `.ftl` file; `Plural.at()` its place, 0 to 5.
 | Language | One | Few | Many | Other |
 |---|---|---|---|---|
 | en, de | 1 | | | the rest, 1.0 too |
-| uz, tr | 1, 1.0 | | | the rest |
+| uz, tr, kk, ky, az, tk, kaa | 1, 1.0 | | | the rest |
 | ar | 1 | the last two digits are 3 to 10 | the last two are 11 to 99 | the rest: 100, 101, 102, fractions |
 
 Arabic has `Zero` for 0 and `Two` for 2 as well. A negative number has the

@@ -110,7 +110,8 @@ fn main() -> ! {
 }
 ```
 
-The languages are English, Uzbek, Turkish, German and Arabic.
+The languages are English, Uzbek, Turkish, Kazakh, Kyrgyz, Azerbaijani,
+Turkmen, Karakalpak, German and Arabic.
 
 ## All there is {#fluent.items}
 

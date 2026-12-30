@@ -10,8 +10,18 @@ Unicode's CLDR 48, a part of them.
 | `en` | English | `1,234.5` | Sunday | 12 hours |
 | `uz` | Uzbek, in Latin letters | `1 234,5` | Monday | 24 |
 | `tr` | Turkish | `1.234,5` | Monday | 24 |
+| `kk` | Kazakh | `1 234,5` | Monday | 24 |
+| `ky` | Kyrgyz | `1 234,5` | Monday | 24 |
+| `az` | Azerbaijani | `1.234,5` | Monday | 24 |
+| `tk` | Turkmen | `1 234,5` | Monday | 24 |
+| `kaa` | Karakalpak, in Latin letters | `1 234,5` | Monday | 24 |
 | `de` | German | `1.234,5` | Monday | 24 |
 | `ar` | Arabic, with the digits of Egypt | `١٬٢٣٤٫٥` | Saturday | 12 |
+
+CLDR has only a part of Karakalpak: the names of months, days and units, in
+Cyrillic letters. Here they are in Latin letters; the separators, the patterns
+of dates and the plural rule are those of Uzbek, and the spans of time ("3 kún
+burın") are this package's own.
 
 ## Of a tag {#intl-locale.tag}
 

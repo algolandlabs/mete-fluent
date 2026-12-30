@@ -1,5 +1,5 @@
 // intl.mete — a language's ways with numbers, dates and counts,
-// a subset of CLDR's for en, uz, tr, de and ar: which plural
+// a subset of CLDR's for en, uz, tr, kk, ky, az, tk, kaa, de and ar: which plural
 // category a number takes, a number's separators and digits, the months'
 // and days' names, the date and time patterns, and "in 3 days" and
 // "3 days ago".
@@ -430,7 +430,7 @@ fn plural_of(tag: str, whole: str, frac: str) -> Plural {
 	// The last two digits say enough.
 	let m100 := whole[math.max(len(whole) - 2, 0)..].parse_int() else 0
 	match tag {
-		"uz", "tr" => if one and even { Plural.One } else { Plural.Other }
+		"uz", "tr", "kk", "ky", "az", "tk", "kaa" => if one and even { Plural.One } else { Plural.Other }
 		"ar" => {
 			if not even {
 				return Plural.Other
@@ -442,7 +442,7 @@ fn plural_of(tag: str, whole: str, frac: str) -> Plural {
 }
 
 /// The languages there are data for.
-pub const TAGS := [..]["en", "uz", "tr", "de", "ar"]
+pub const TAGS := [..]["en", "uz", "tr", "kk", "ky", "az", "tk", "kaa", "de", "ar"]
 
 /// The language of tag `tag` ("tr", "tr-TR", "uz_UZ.UTF-8"); English when
 /// there is no data for it.
@@ -450,6 +450,11 @@ pub fn locale(tag: str) -> Locale {
 	match language_of(tag) {
 		"uz" => uz()
 		"tr" => tr()
+		"kk" => kk()
+		"ky" => ky()
+		"az" => az()
+		"tk" => tk()
+		"kaa" => kaa()
 		"de" => de()
 		"ar" => ar()
 		_ => en()
@@ -560,6 +565,152 @@ fn tr() -> Locale {
 			same("\{0\} hafta sonra", "\{0\} hafta önce"),
 			same("\{0\} ay sonra", "\{0\} ay önce"),
 			same("\{0\} yıl sonra", "\{0\} yıl önce"),
+		],
+	}
+}
+
+fn kk() -> Locale {
+	Locale{
+		tag: "kk",
+		decimal: ",",
+		group: "\u{a0}",
+		months: [..]["Қаңтар", "Ақпан", "Наурыз", "Сәуір", "Мамыр", "Маусым", "Шілде", "Тамыз", "Қыркүйек", "Қазан", "Қараша", "Желтоқсан"],
+		months_in_date: [..]["қаңтар", "ақпан", "наурыз", "сәуір", "мамыр", "маусым", "шілде", "тамыз", "қыркүйек", "қазан", "қараша", "желтоқсан"],
+		months_short: [..]["қаң.", "ақп.", "нау.", "сәу.", "мам.", "мау.", "шіл.", "там.", "қыр.", "қаз.", "қар.", "жел."],
+		days: [..]["дүйсенбі", "сейсенбі", "сәрсенбі", "бейсенбі", "жұма", "сенбі", "жексенбі"],
+		days_short: [..]["дс", "сс", "ср", "бс", "жм", "сб", "жс"],
+		days_min: [..]["дс", "сс", "ср", "бс", "жм", "сб", "жс"],
+		dates: [..]["y 'ж'. d MMMM, EEEE", "y 'ж'. d MMMM", "y 'ж'. dd MMM", "dd.MM.yy"],
+		times: [..]["HH:mm:ss", "HH:mm"],
+		now: "қазір",
+		days_near: [..]["кеше", "бүгін", "ертең"],
+		units: [..][
+			same("\{0\} секундтан кейін", "\{0\} секунд бұрын"),
+			same("\{0\} минуттан кейін", "\{0\} минут бұрын"),
+			same("\{0\} сағаттан кейін", "\{0\} сағат бұрын"),
+			same("\{0\} күннен кейін", "\{0\} күн бұрын"),
+			same("\{0\} аптадан кейін", "\{0\} апта бұрын"),
+			same("\{0\} айдан кейін", "\{0\} ай бұрын"),
+			same("\{0\} жылдан кейін", "\{0\} жыл бұрын"),
+		],
+	}
+}
+
+fn ky() -> Locale {
+	Locale{
+		tag: "ky",
+		decimal: ",",
+		group: "\u{a0}",
+		months: [..]["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"],
+		months_in_date: [..]["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"],
+		months_short: [..]["янв.", "фев.", "мар.", "апр.", "май", "июн.", "июл.", "авг.", "сен.", "окт.", "ноя.", "дек."],
+		days: [..]["дүйшөмбү", "шейшемби", "шаршемби", "бейшемби", "жума", "ишемби", "жекшемби"],
+		days_short: [..]["дүй.", "шейш.", "шарш.", "бейш.", "жума", "ишм.", "жек."],
+		days_min: [..]["дш", "шш", "шр", "бш", "жм", "иш", "жк"],
+		am: "тң",
+		pm: "тк",
+		dates: [..]["y-'ж'., d-MMMM, EEEE", "y-'ж'., d-MMMM", "y-'ж'., d-MMM", "d/M/yy"],
+		times: [..]["HH:mm:ss", "HH:mm"],
+		joined: "\{1\} \{0\}",
+		joined_long: "\{1\} \{0\}",
+		now: "азыр",
+		days_near: [..]["кечээ", "бүгүн", "эртең"],
+		units: [..][
+			same("\{0\} секунддан кийин", "\{0\} секунд мурун"),
+			same("\{0\} мүнөттөн кийин", "\{0\} мүнөт мурун"),
+			same("\{0\} сааттан кийин", "\{0\} саат мурун"),
+			same("\{0\} күндөн кийин", "\{0\} күн мурун"),
+			same("\{0\} аптадан кийин", "\{0\} апта мурун"),
+			same("\{0\} айдан кийин", "\{0\} ай мурун"),
+			same("\{0\} жылдан кийин", "\{0\} жыл мурун"),
+		],
+	}
+}
+
+fn az() -> Locale {
+	Locale{
+		tag: "az",
+		decimal: ",",
+		group: ".",
+		months: [..]["Yanvar", "Fevral", "Mart", "Aprel", "May", "İyun", "İyul", "Avqust", "Sentyabr", "Oktyabr", "Noyabr", "Dekabr"],
+		months_in_date: [..]["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avqust", "sentyabr", "oktyabr", "noyabr", "dekabr"],
+		months_short: [..]["yan", "fev", "mar", "apr", "may", "iyn", "iyl", "avq", "sen", "okt", "noy", "dek"],
+		days: [..]["bazar ertəsi", "çərşənbə axşamı", "çərşənbə", "cümə axşamı", "cümə", "şənbə", "bazar"],
+		days_short: [..]["B.E.", "Ç.A.", "Ç.", "C.A.", "C.", "Ş.", "B."],
+		days_min: [..]["BE", "ÇA", "Ç", "CA", "C", "Ş", "B"],
+		dates: [..]["d MMMM y, EEEE", "d MMMM y", "d MMM y", "dd.MM.yy"],
+		times: [..]["HH:mm:ss", "HH:mm"],
+		joined_long: "\{1\}/\{0\}",
+		now: "indi",
+		days_near: [..]["dünən", "bu gün", "sabah"],
+		units: [..][
+			same("\{0\} saniyə ərzində", "\{0\} saniyə öncə"),
+			same("\{0\} dəqiqə ərzində", "\{0\} dəqiqə öncə"),
+			same("\{0\} saat ərzində", "\{0\} saat öncə"),
+			same("\{0\} gün ərzində", "\{0\} gün öncə"),
+			same("\{0\} həftə ərzində", "\{0\} həftə öncə"),
+			same("\{0\} ay ərzində", "\{0\} ay öncə"),
+			same("\{0\} il ərzində", "\{0\} il öncə"),
+		],
+	}
+}
+
+fn tk() -> Locale {
+	Locale{
+		tag: "tk",
+		decimal: ",",
+		group: "\u{a0}",
+		months: [..]["Ýanwar", "Fewral", "Mart", "Aprel", "Maý", "Iýun", "Iýul", "Awgust", "Sentýabr", "Oktýabr", "Noýabr", "Dekabr"],
+		months_in_date: [..]["ýanwar", "fewral", "mart", "aprel", "maý", "iýun", "iýul", "awgust", "sentýabr", "oktýabr", "noýabr", "dekabr"],
+		months_short: [..]["ýan", "few", "mart", "apr", "maý", "iýun", "iýul", "awg", "sen", "okt", "noý", "dek"],
+		days: [..]["duşenbe", "sişenbe", "çarşenbe", "penşenbe", "anna", "şenbe", "ýekşenbe"],
+		days_short: [..]["Duş", "Siş", "Çar", "Pen", "Ann", "Şen", "Ýek"],
+		days_min: [..]["Du", "Si", "Ça", "Pe", "An", "Şe", "Ýe"],
+		am: "go.öň",
+		pm: "go.soň",
+		dates: [..]["d MMMM y EEEE", "d MMMM y", "d MMM y", "dd.MM.y"],
+		times: [..]["HH:mm:ss", "HH:mm"],
+		joined_long: "\{1\} sagat \{0\}",
+		now: "häzir",
+		days_near: [..]["düýn", "şu gün", "ertir"],
+		units: [..][
+			same("\{0\} sekuntdan", "\{0\} sekunt öň"),
+			same("\{0\} minutdan", "\{0\} minut öň"),
+			same("\{0\} sagatdan", "\{0\} sagat öň"),
+			same("\{0\} günden", "\{0\} gün öň"),
+			same("\{0\} hepdeden", "\{0\} hepde öň"),
+			same("\{0\} aýdan", "\{0\} aý öň"),
+			same("\{0\} ýyldan", "\{0\} ýyl öň"),
+		],
+	}
+}
+
+// Karakalpak in Latin letters. CLDR has the names only, in Cyrillic: they are
+// written in Latin here. The separators, patterns and plural rule are Uzbek's,
+// and the relative times are not from CLDR.
+fn kaa() -> Locale {
+	Locale{
+		tag: "kaa",
+		decimal: ",",
+		group: "\u{a0}",
+		months: [..]["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul", "Avgust", "Sentyabr", "Oktyabr", "Noyabr", "Dekabr"],
+		months_in_date: [..]["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentyabr", "oktyabr", "noyabr", "dekabr"],
+		months_short: [..]["yan", "fev", "mar", "apr", "may", "iyn", "iyl", "avg", "sen", "okt", "noy", "dek"],
+		days: [..]["dúyshembi", "siyshembi", "sárshembi", "piyshembi", "juma", "shembi", "ekshembi"],
+		days_short: [..]["Dúy", "Siy", "Sár", "Piy", "Jum", "Shem", "Eksh"],
+		days_min: [..]["Dú", "Si", "Sá", "Pi", "Ju", "Sh", "Ek"],
+		dates: [..]["EEEE, d-MMMM, y", "d-MMMM, y", "d-MMM, y", "dd/MM/yy"],
+		times: [..]["HH:mm:ss", "HH:mm"],
+		now: "házir",
+		days_near: [..]["keshe", "búgin", "erteń"],
+		units: [..][
+			same("\{0\} sekundtan keyin", "\{0\} sekund burın"),
+			same("\{0\} minuttan keyin", "\{0\} minut burın"),
+			same("\{0\} saattan keyin", "\{0\} saat burın"),
+			same("\{0\} kúnnen keyin", "\{0\} kún burın"),
+			same("\{0\} hápteden keyin", "\{0\} hápte burın"),
+			same("\{0\} aydan keyin", "\{0\} ay burın"),
+			same("\{0\} jıldan keyin", "\{0\} jıl burın"),
 		],
 	}
 }
@@ -699,6 +850,24 @@ test "what Intl of Node (CLDR 48) writes" {
 			_ => ""
 		}
 		assert("{line}: {got}" == "{line}: {f[5]}")
+	}
+}
+
+// (Intl has no Karakalpak to compare with.)
+test "Karakalpak" {
+	let l := locale("kaa-UZ")
+	let t := time.DateTime.new(2026, 12, 4, 15, 7, 0) else panic("time")
+	assert(l.tag == "kaa" and l.number(1234.5) == "1\u{a0}234,5" and l.plural(1.0) == Plural.One and l.plural(3.0) == Plural.Other)
+	assert(l.date_time(t, date: Style.Full) == "juma, 4-dekabr, 2026, 15:07" and l.date(t.date(), s: Style.Short) == "04/12/26")
+	assert(l.relative(-3, Unit.Day) == "3 kún burın" and l.relative(2, Unit.Week) == "2 hápteden keyin" and l.relative(1, Unit.Day) == "erteń")
+}
+
+test "every language has all its names" {
+	for tag in TAGS {
+		let l := locale(tag)
+		assert(l.tag == tag and len(l.months) == 12 and len(l.months_in_date) == 12 and len(l.months_short) == 12)
+		assert(len(l.days) == 7 and len(l.days_short) == 7 and len(l.days_min) == 7 and len(l.days_near) == 3)
+		assert(len(l.dates) == 4 and len(l.times) == 2 and len(l.units) == 7)
 	}
 }
 

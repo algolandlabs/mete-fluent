@@ -51,8 +51,8 @@ fn main() {
 - What rounds to nothing has no minus: -0.0004 is `0`.
 - Not a number is `NaN`, the infinities are `∞` and `-∞`, in every language.
 - Zeros stand for digits that an `f64` does not hold: 1e21 has 21 of them.
-- Uzbek sets thousands apart by a no-break space (U+00A0). A test that
-  compares with an ordinary space fails.
+- Uzbek, Kazakh, Kyrgyz, Turkmen and Karakalpak set thousands apart by a
+  no-break space (U+00A0). A test that compares with an ordinary space fails.
 - In Arabic a mark (U+061C) stands before the minus, so that it stays at the
   number's side in a line from the right.
 

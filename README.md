@@ -33,7 +33,8 @@ files = { $n ->
   passed over, and a message always gives a text.
 - Safe with files of strangers: no panic, and limits on nesting and growth.
 - `intl`: plurals, numbers, dates and relative times by CLDR, for English,
-  Uzbek, Turkish, German and Arabic. It works without messages too.
+  Uzbek, Turkish, Kazakh, Kyrgyz, Azerbaijani, Turkmen, Karakalpak, German and
+  Arabic. It works without messages too.
 
 A file of 1,000 messages is read in 0.8 ms, a message is formatted in 0.8 µs (one
 core of an Apple M2 Pro).

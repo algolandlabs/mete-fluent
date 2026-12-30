@@ -44,7 +44,7 @@ categories: with `[one]` first, `[1]` below it is never reached.
 | Language | Write | For |
 |---|---|---|
 | en, de | `one`, `other` | 1; the rest |
-| uz, tr | `other` | everything: the noun stays the same after a number |
+| uz, tr, kk, ky, az, tk, kaa | `other` | everything: the noun stays the same after a number |
 | ar | `zero`, `one`, `two`, `few`, `many`, `other` | 0; 1; 2; 3–10; 11–99; 100 |
 
 The rules exactly: [plural categories](#intl-plurals).

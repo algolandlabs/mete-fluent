@@ -62,7 +62,8 @@ Into `TAGS` and into the `match` of `locale`.
 
 ## 4. The tests {#internals-languages.tests}
 
-`testdata/intl.txt` compares every language with `Intl` of Node. Its lines:
+`testdata/intl.txt` compares every language with `Intl` of Node, but for
+Karakalpak, which Node does not have: that has a test of its own. The lines:
 
 ```text
 number|fr|1234.5|0|3|1 234,5            number, min, max

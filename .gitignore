@@ -1,3 +1,5 @@
 build/
+out/
 tmp/
 .DS_Store
+tests/docs/mete-*

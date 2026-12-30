@@ -1,0 +1,42 @@
+# The order of the book (`mete doc --check`): every page but README.md.
+title = "mete-fluent"
+lang = "en"
+toc = true
+chapters = [
+	{ part = "Getting started" },
+	"guide.md",
+
+	{ part = "How to" },
+	"howto/files.md",
+	"howto/language.md",
+	"howto/plurals.md",
+	"howto/numbers.md",
+	"howto/terms.md",
+	"howto/check.md",
+
+	{ part = "Reference: messages" },
+	"fluent/syntax.md",
+	"fluent/parse.md",
+	"fluent/bundle.md",
+	"fluent/functions.md",
+	"fluent/errors.md",
+	"fluent/limits.md",
+
+	{ part = "Reference: languages" },
+	"intl/locale.md",
+	"intl/plurals.md",
+	"intl/numbers.md",
+	"intl/dates.md",
+	"intl/relative.md",
+
+	{ part = "How it works" },
+	"internals/overview.md",
+	"internals/parser.md",
+	"internals/patterns.md",
+	"internals/resolver.md",
+	"internals/numbers.md",
+
+	{ part = "Working on the package" },
+	"internals/languages.md",
+	"internals/testing.md",
+]

@@ -24,7 +24,7 @@ made.
 | `lib.mete` | what the package gives: names of the items below | |
 | `syntax.mete` | `parse`, `Resource`, `Entry`, `Expr`; the parser | [parser](#internals-parser), [patterns](#internals-patterns) |
 | `bundle.mete` | `Bundle`, `Arg`; formatting, the two functions | [resolver](#internals-resolver) |
-| `intl.mete` | `Locale`, its rules, the data of six languages | [numbers](#internals-numbers), [languages](#internals-languages) |
+| `intl.mete` | `Locale`, its rules, the data of ten languages | [numbers](#internals-numbers), [languages](#internals-languages) |
 | `testdata/` | messages for the tests | [testing](#internals-testing.data) |
 | `tests/tool.mete` | the package on files: time, fuzz, check | [testing](#internals-testing.tool) |
 
